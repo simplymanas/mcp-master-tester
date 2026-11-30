@@ -41,6 +41,7 @@
           <li><a href="#lint-checks">What it checks</a></li>
           <li><a href="#lint-cli">From the command line</a></li>
           <li><a href="#lint-budget">Token budget</a></li>
+          <li><a href="#lint-freshness">Time-sensitive tools</a></li>
         </ul>
       </li>
       <li><a href="#smoke">Smoke test</a>
@@ -160,6 +161,15 @@ Parameters: 6 of 31 have no description</code></pre>
       <p>By default tokens are estimated as the characters of each tool definition, as compact JSON, divided by four. Real tokenizers usually count somewhat fewer: about 13% fewer with OpenAI's o200k across the servers in the <a href="survey.html">survey</a>. For exact counts, add <code>--tokenizer o200k</code>, the tokenizer the monthly <a href="scorecard.html">scorecard</a> uses, so your CI budget and the scorecard agree. It needs the <code>gpt-tokenizer</code> package, which isn't installed with MCP Master Tester:</p>
       <pre><code>npx -p mcp-master-tester -p gpt-tokenizer mcp-master-tester lint --tokenizer o200k --max-tokens 6000 -- node dist/index.js</code></pre>
       <p>Or add it to your project with <code>npm install --save-dev gpt-tokenizer</code>. In the GitHub Action, set <code>tokenizer: o200k</code> and the action installs it. Anthropic doesn't publish a tokenizer for current Claude models, so Claude's count will differ a little from either.</p>
+      <h3 id="lint-freshness">Time-sensitive tools</h3>
+      <p>A price, a stock level or an order status goes stale, and an agent can't tell an hour-old result from a fresh one unless the result says so. MCP results carry no HTTP headers, so the time has to be in the result, and only the output schema can promise it's there. List your time-sensitive tools:</p>
+      <pre><code>npx mcp-master-tester lint --time-sensitive get_price,get_stock -- node dist/index.js</code></pre>
+      <ul>
+        <li><strong>error</strong> when a listed tool has no output schema, or its schema has no source timestamp (a field such as <code>source_updated_at</code>, <code>updated_at</code>, <code>last_modified</code> or <code>as_of</code>, at any depth) that is required and can't be null. A missing time has to read as stale, so the tool should fail rather than leave it out.</li>
+        <li><strong>warn</strong> when it has no fetched-at time (<code>fetched_at</code>), which tells a cached copy from a fresh read.</li>
+        <li><strong>info</strong> for a tool you didn't list that returns fields that usually go stale (price, status, stock, rate, balance): an unlisted tool is treated as timeless, so a forgotten one slips through.</li>
+      </ul>
+      <p>In the GitHub Action, set <code>time-sensitive-tools</code>. The idea comes from a discussion among people who test agents against bad data, two of whom built the same check by hand.</p>
     </section>
 
     <section id="smoke">

@@ -53,6 +53,8 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
     ['registry', 'mcp/server.json', '--format', 'github', '--fail-on', 'warn', '--start']);
   assert.throws(() => planRuns({ MMT_CHECKS: 'registry,lint' }), /No server given/, 'the other checks still need one');
   assert.ok(!planRuns({ MMT_COMMAND: 'node s.js' }, { exists: () => true }).some((r) => r.check === 'registry'), 'registry runs only when listed');
+  assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TIME_SENSITIVE_TOOLS: 'get_price, get_stock\nget_rate' })[0].argv,
+    ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--time-sensitive', 'get_price', '--time-sensitive', 'get_stock', '--time-sensitive', 'get_rate', '--', 'node', 's.js']);
   const none = { exists: () => false };
   const lockOnDisk = { exists: (f) => f === 'mcp-tools.lock.json' };
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js' }, none).map((r) => r.check), ['lint', 'smoke'], 'lint and smoke by default');
