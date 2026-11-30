@@ -13,10 +13,11 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 // Raised from 60 kB at 1.7.0 (config import, outputSchema results, Markdown copy), at 1.8.0 for the
 // lockfile diff (public/diff.js, 10 kB of source), and at 1.9.0 for tool-selection evals (public/evals.js
-// and the eval command, 17 kB of source). Contributor docs and the detailed smoke-test reference moved
+// and the eval command, 17 kB of source), and at 1.13.0 for the server.json check (public/registry.js,
+// 16 kB of source, shared with the scorecard). Contributor docs and the detailed smoke-test reference moved
 // out of the README to the website and CONTRIBUTING.md to keep the README itself small.
-const MAX_TARBALL_BYTES = 76_000;    // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0)
-const MAX_UNPACKED_BYTES = 240_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0)
+const MAX_TARBALL_BYTES = 84_000;    // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 79 kB at 1.13.0)
+const MAX_UNPACKED_BYTES = 270_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 255 kB at 1.13.0)
 
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));

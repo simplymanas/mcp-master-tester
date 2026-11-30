@@ -2,6 +2,17 @@
 
 All notable changes to MCP Master Tester. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`registry`: check a server.json for the official MCP Registry.** Clients build the command that starts a server from its registry entry, so an entry that passes the registry's validation can still give one that doesn't work. `mcp-master-tester registry [server.json]` checks the fields the registry requires and the mistakes that break installs, and prints the command each package gives clients. The mistakes: server arguments put in `runtimeArguments`, where npx or uvx reads them as the package to run; a positional argument with only a `valueHint`, which clients leave off; a wrong or missing `runtimeHint`; secrets with defaults; unfilled `{placeholders}`; and http remotes. `--name <server>` checks an entry already published. `--start` starts each npm and PyPI package and remote the way the entry says, and lists its tools. It never starts a command that would run a different package. The GitHub Action runs it when `checks` lists `registry`, with new inputs `server-json`, `registry-fail-on` and `registry-start`, and a `registry` output. Found by the monthly scorecard, where entries for Firebase and Scrapling don't start the way the registry describes them.
+
+### Changed
+
+- The scorecard builds commands with the same code, now in `public/registry.js`. It also fills `{placeholders}` from an argument's `variables`, so servers whose entries use them can be measured.
+- The package size budget is 84 kB and the installed-size budget 270 kB, for `public/registry.js` and the registry command.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added

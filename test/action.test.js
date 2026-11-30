@@ -48,6 +48,11 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TOKENIZER: 'estimate' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'the default adds no flag');
   assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_TOKENIZER: 'tiktoken' }), /tokenizer must be estimate, o200k/);
+  assert.deepEqual(planRuns({ MMT_CHECKS: 'registry' }).map((r) => r.argv), [['registry', 'server.json', '--format', 'github', '--fail-on', 'error']], 'registry needs no server');
+  assert.deepEqual(planRuns({ MMT_CHECKS: 'registry', MMT_SERVER_JSON: 'mcp/server.json', MMT_REGISTRY_FAIL_ON: 'warn', MMT_REGISTRY_START: 'true' })[0].argv,
+    ['registry', 'mcp/server.json', '--format', 'github', '--fail-on', 'warn', '--start']);
+  assert.throws(() => planRuns({ MMT_CHECKS: 'registry,lint' }), /No server given/, 'the other checks still need one');
+  assert.ok(!planRuns({ MMT_COMMAND: 'node s.js' }, { exists: () => true }).some((r) => r.check === 'registry'), 'registry runs only when listed');
   const none = { exists: () => false };
   const lockOnDisk = { exists: (f) => f === 'mcp-tools.lock.json' };
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js' }, none).map((r) => r.check), ['lint', 'smoke'], 'lint and smoke by default');
@@ -94,7 +99,7 @@ test('planRuns: wrong inputs are explained in the action\'s own terms', () => {
   const fails = (env, re) => assert.throws(() => planRuns(env), (err) => err instanceof InputError && re.test(err.message));
   fails({}, /set command .* or url/);
   fails({ MMT_COMMAND: 'node s.js', MMT_URL: 'https://x' }, /either command or url/);
-  fails({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint, test' }, /only list lint, smoke, diff and eval \(got "test"\)/);
+  fails({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint, test' }, /only list lint, smoke, diff, eval and registry \(got "test"\)/);
   fails({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'diff', MMT_DIFF_FAIL_ON: 'error' }, /diff-fail-on must be breaking, warn, info, never/);
   fails({ MMT_COMMAND: 'node s.js', MMT_LINT_FAIL_ON: 'warning' }, /lint-fail-on must be error, warn, info, never/);
   fails({ MMT_COMMAND: 'node s.js', MMT_SMOKE_FAIL_ON: 'error' }, /smoke-fail-on must be fail, warn, skip, never/);
@@ -155,7 +160,7 @@ test('the action passes on a healthy server: annotations in the log, a summary, 
   assert.match(r.stdout, /::warning title=MCP smoke%3A find_user::/);
   assert.match(r.summary, /### MCP lint: passed/);
   assert.match(r.summary, /### MCP smoke: passed\n\n0 failed, 1 warning, 2 passed, 1 skipped/);
-  assert.equal(r.output, 'lint=passed\nsmoke=passed\ndiff=skipped\neval=skipped\n');
+  assert.equal(r.output, 'lint=passed\nsmoke=passed\ndiff=skipped\neval=skipped\nregistry=skipped\n');
 });
 
 test('the action fails when lint fails, and still runs the smoke test', async () => {
@@ -163,15 +168,15 @@ test('the action fails when lint fails, and still runs the smoke test', async ()
   assert.equal(r.code, 1);
   assert.match(r.summary, /### MCP lint: failed[\s\S]*\| error \| `read_note` \| duplicate tool name \|/);
   assert.match(r.summary, /### MCP smoke:/);
-  assert.match(r.output, /^lint=failed\nsmoke=\w+\ndiff=skipped\neval=skipped\n$/);
+  assert.match(r.output, /^lint=failed\nsmoke=\w+\ndiff=skipped\neval=skipped\nregistry=skipped\n$/);
 });
 
 test('the action stops with exit 2 on bad inputs or a server that will not start', async () => {
   const bad = await runAction({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'test' });
   assert.equal(bad.code, 2);
-  assert.match(bad.stdout, /^::error title=MCP Master Tester::checks can only list lint, smoke, diff and eval/m);
+  assert.match(bad.stdout, /^::error title=MCP Master Tester::checks can only list lint, smoke, diff, eval and registry/m);
   const missing = await runAction({ MMT_COMMAND: 'node test/fixtures/does-not-exist.js', MMT_CHECKS: 'lint' });
   assert.equal(missing.code, 2);
   assert.match(missing.summary, /### MCP lint: could not run/);
-  assert.equal(missing.output, 'lint=error\nsmoke=skipped\ndiff=skipped\neval=skipped\n');
+  assert.equal(missing.output, 'lint=error\nsmoke=skipped\ndiff=skipped\neval=skipped\nregistry=skipped\n');
 });

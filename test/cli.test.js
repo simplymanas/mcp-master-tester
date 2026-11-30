@@ -440,3 +440,54 @@ test('diff: a missing or broken lockfile exits 2 and says what to do', async () 
     assert.match(bad.stderr, /lockfileVersion undefined is not supported/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------- registry ----------
+
+const serverJson = (extra) => {
+  const file = path.join(tmp, `server-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(file, JSON.stringify({
+    $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
+    name: 'io.github.acme/everything', description: 'Reference server', version: '1.0.0',
+    repository: { url: 'https://github.com/acme/everything', source: 'github' }, ...extra,
+  }));
+  return file;
+};
+
+test('registry: a broken entry fails, shows the command clients would run, and is never started', async () => {
+  const file = serverJson({ packages: [{ registryType: 'npm', identifier: 'firebase-tools', version: '14.27.0', runtimeHint: 'npx', transport: { type: 'stdio' }, runtimeArguments: [{ type: 'positional', value: 'mcp' }] }] });
+  const r = await run('registry', file, '--start');
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /error +packages\[0\] firebase-tools +"runtimeArguments" go to npx, before the package/);
+  assert.match(r.stdout, /npx -y mcp firebase-tools@14\.27\.0 +\(not started: it would run the package "mcp", not this one\)/);
+  const j = JSON.parse((await run('registry', file, '--format', 'json')).stdout);
+  assert.equal(j.passed, false);
+  assert.deepEqual(j.runs[0].command, ['npx', '-y', 'mcp', 'firebase-tools@14.27.0']);
+  assert.equal((await run('registry', file, '--fail-on', 'never')).code, 0);
+  const gh = await run('registry', file, '--format', 'github');
+  assert.match(gh.stdout, /^::error title=MCP registry%3A packages\[0\] firebase-tools::/m);
+});
+
+test('registry --start connects to a remote the way the entry says and lists its tools', async () => {
+  const file = serverJson({ remotes: [{ type: 'streamable-http', url: `http://127.0.0.1:${HTTP_PORT}/mcp` }] });
+  const r = await run('registry', file, '--start');
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /remotes\[0\] +http:\/\/127\.0\.0\.1:\d+\/mcp +→ listed \d+ tools in [\d.]+ s/);
+  const down = serverJson({ remotes: [{ type: 'streamable-http', url: 'http://127.0.0.1:9/mcp' }] });
+  const d = await run('registry', down, '--start', '--timeout', '5000');
+  assert.equal(d.code, 1);
+  assert.match(d.stdout, /error +remotes\[0\] +didn't list its tools when started as the entry says/);
+});
+
+test('registry: usage errors and a missing file exit 2', async () => {
+  const missing = await run('registry', path.join(tmp, 'nope.json'));
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /nope\.json not found/);
+  const two = await run('registry', 'a.json', 'b.json');
+  assert.equal(two.code, 2);
+  assert.match(two.stderr, /Give one server\.json/);
+  const both = await run('registry', 'a.json', '--name', 'io.github.a/b');
+  assert.match(both.stderr, /either a file or --name/);
+  const bad = path.join(tmp, 'bad.json');
+  writeFileSync(bad, '{ not json');
+  assert.match((await run('registry', bad)).stderr, /is not valid JSON/);
+});

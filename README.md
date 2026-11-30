@@ -386,6 +386,34 @@ Each case is one request to the Anthropic API, with your server's real tool list
 - Models vary a little between runs, so `--pass-rate 90` passes when 90% of cases do. `--fail-on never` only reports.
 - The Anthropic SDK is installed only for `eval`, so everything else keeps two dependencies: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
 
+## Check your registry entry
+
+Publishing to the [official MCP Registry](https://registry.modelcontextprotocol.io) means writing a `server.json`, and clients build the command that starts your server from it. An entry can pass the registry's validation and still give a command that doesn't start the server. `registry` checks the file the way the registry's schema defines it, and shows the command clients will run:
+
+```bash
+npx mcp-master-tester registry server.json --start
+npx mcp-master-tester registry --name io.github.you/your-server   # an entry already published
+```
+
+```text
+  error  packages[0] firebase-tools  "runtimeArguments" go to npx, before the package, so "mcp" is read as the
+                                     package to run (the command is: npx -y mcp firebase-tools@14.27.0).
+                                     Arguments for the server itself belong in "packageArguments".
+
+How a client runs it:
+  packages[0] firebase-tools  npx -y mcp firebase-tools@14.27.0
+```
+
+It checks the fields the registry requires (a reverse-DNS `name`, a `description` of 100 characters or fewer, an exact `version`, not a range) and the mistakes that break installs:
+- arguments for the server put in `runtimeArguments`, which go to `npx` or `uvx` instead
+- a positional argument with only a `valueHint`, which clients leave off the command
+- a missing `runtimeHint`, or one for the wrong kind of package
+- a secret with a default every user gets
+- `{placeholders}` with nothing to fill them
+- remote URLs that aren't https
+
+`--start` runs each npm and PyPI package, and connects to each remote, exactly as the entry says, and lists the tools. It runs the package, so use it on your own servers or ones you trust. It never starts a command that would run a different package from the one named. Pass any keys a server needs with `--env` or `--header`. In the [GitHub Action](#github-action), add `registry` to `checks`; it needs no `command` or `url`.
+
 ## Connecting to servers
 
 | Server type | Settings |

@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { canonical } from '../public/diff.js';
 import { lintTools } from '../public/lint.js';
+import { commandFor } from '../public/registry.js';
 
 export const TOP_N = 100;
 export const WORK_DIR = '/work';  // a server's working directory inside the scan container
@@ -42,47 +43,8 @@ export function packageCandidates(servers) {
   return out;
 }
 
-// Arguments from a registry package entry. A value the publisher gave is used as is; an argument with
-// no value or default is left out, unless it is required, which makes the server one we can't start
-// without configuring it. Values with {placeholders} also need configuring.
-function registryArgs(list = []) {
-  const argv = [];
-  for (const a of list) {
-    const value = a.value ?? a.default;
-    const what = a.valueHint ?? a.name ?? a.description ?? 'an argument';
-    if (value === undefined || value === null || value === '') {
-      if (a.isRequired) return { problem: `needs ${String(what).slice(0, 60)}` };
-      continue;
-    }
-    if (/\{[^}]*\}/.test(String(value))) return { problem: `needs ${String(what).slice(0, 60)}` };
-    if (a.type === 'named') argv.push(String(a.name), String(value));
-    else argv.push(String(value));
-  }
-  return { argv };
-}
-
-// The command that starts a registry package, or the reason it can't be started unattended.
-// Environment variables get only the defaults the publisher set; no key or token is ever made up,
-// so a server that needs one either starts without it (most still list their tools) or fails to.
-export function commandFor(c) {
-  const runner = c.type === 'npm' ? 'npx' : 'uvx';
-  const spec = c.version ? `${c.identifier}@${c.version}` : c.identifier;
-  const runtime = c.pkg.runtimeHint === runner ? registryArgs(c.pkg.runtimeArguments) : { argv: [] };
-  const pkgArgs = registryArgs(c.pkg.packageArguments);
-  const problem = runtime.problem ?? pkgArgs.problem;
-  if (problem) return { problem };
-  const rt = runtime.argv.filter((a) => a !== '-y');
-  const namesPackage = rt.some((a) => a === c.identifier || a.startsWith(`${c.identifier}@`) || a.startsWith(`${c.identifier}=`));
-  const command = [runner, ...(runner === 'npx' ? ['-y'] : []), ...rt, ...(namesPackage ? [] : [spec]), ...pkgArgs.argv];
-  const env = {};
-  const needs = [];
-  for (const v of c.pkg.environmentVariables ?? []) {
-    if (!v?.name) continue;
-    if (v.default !== undefined && v.default !== null && v.default !== '' && !v.isSecret) env[v.name] = String(v.default);
-    else if (v.isRequired) needs.push(String(v.name));
-  }
-  return { command, env, needs };
-}
+// The command a registry package entry gives, shared with `mcp-master-tester registry`.
+export { commandFor };
 
 // The TOP_N most downloaded packages, most first; ties keep registry-name order.
 export function pickTop(candidates, downloads, n = TOP_N) {
