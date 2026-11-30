@@ -117,6 +117,10 @@ function changes(d) {
   return `${out.join('\n')}\n`;
 }
 
+// The tool to trim first, for servers with more than one.
+const largestLine = (m) => (m.largest && m.tools > 1
+  ? `<span class="pkg wrap">largest: ${esc(m.largest.name)} (${n(m.largest.o200k ?? m.largest.tokens)})</span>` : '');
+
 export function renderPage(d) {
   const rows = d.servers;
   const measured = rows.filter((r) => r.metrics);
@@ -135,7 +139,7 @@ export function renderPage(d) {
     const m = r.metrics;
     return `<tr><td>${esc(r.name)}<span class="pkg">${esc(pkgLine(r))}</span></td>`
       + `<td class="num">${r.rank ? `${n(r.rank)}<span class="pkg">${n(r.downloads)}</span>` : '<span class="muted">survey</span>'}</td>`
-      + `<td class="num">${n(m.tools)}</td><td class="num">${n(tok(m))}${tokNoOut(m) !== undefined && tokNoOut(m) < tok(m) ? `<span class="pkg wrap">${n(tokNoOut(m))} without output schemas</span>` : ''}</td>${changeCell(r.change)}`
+      + `<td class="num">${n(m.tools)}</td><td class="num">${n(tok(m))}${tokNoOut(m) !== undefined && tokNoOut(m) < tok(m) ? `<span class="pkg wrap">${n(tokNoOut(m))} without output schemas</span>` : ''}${largestLine(m)}</td>${changeCell(r.change)}`
       + `<td class="num">${n(m.labelled)} of ${n(m.tools)}</td><td class="num">${n(m.paramsNoDescription)} of ${n(m.params)}</td>`
       + `<td class="num">${m.lint.error ? `<strong>${n(m.lint.error)}</strong>` : '0'} / ${n(m.lint.warn)}</td></tr>`;
   }).join('\n');
@@ -169,7 +173,7 @@ ${changes(d)}
   <p>The official registry lists ${n(reg.servers)} servers (latest versions, not counting ${n(reg.deprecated)} deprecated), ${n(reg.publishedLast30Days)} of them published or updated in the last 30 days. ${n(reg.remoteOnly)} are remote only, ${n(reg.packageOnly)} are packages only and ${n(reg.both)} are both. They come from ${n(reg.publishers)} publishers, and the 10 largest account for ${n(reg.top10PublishersServers)} servers (${pct(reg.top10PublishersServers, reg.servers)}%), which is why the scorecard ranks by downloads instead of measuring the whole list.</p>
 
   <h2 id="data">All ${n(measured.length)} servers measured</h2>
-  <p>Largest first. Rank is by downloads in the last 30 days, shown under it; "survey" marks a server from the first survey that isn't in the top ${n(d.topN)}. Change is in tokens since the last scorecard.</p>
+  <p>Largest first. Rank is by downloads in the last 30 days, shown under it; "survey" marks a server from the first survey that isn't in the top ${n(d.topN)}. Under the tokens is each server's largest tool, the first place to look when trimming. Change is in tokens since the last scorecard.</p>
   <div class="table-wrap">
 <table class="data wide">
 <thead><tr><th>Server and package</th><th class="num">Rank</th><th class="num">Tools</th><th class="num">Tokens</th><th class="num">Change</th><th class="num">Labelled</th><th class="num">Params with no description</th><th class="num">Lint errors / warnings</th></tr></thead>
@@ -191,7 +195,7 @@ ${failed}
     <li><strong>How:</strong> each package is the version the registry lists, run with <code>npx</code> or <code>uvx</code> and only the arguments and environment defaults its registry entry gives, read the way the registry's schema defines them. A server whose entry doesn't give a working command is listed as not started; its publisher can fix the entry. No key or token is supplied. Each runs inside a container with no access to the repository's credentials, and its output is checked before use.</li>
     <li><strong>Only tool lists were read.</strong> Each server got <code>initialize</code> and <code>tools/list</code>, nothing else. The lists were checked with MCP Master Tester ${esc(d.lintVersion)}'s lint.</li>
     <li><strong>Tokens are counted</strong> with OpenAI's o200k tokenizer (the one GPT-4o and later use), over each tool definition as compact JSON. Claude's tokenizer isn't published, and other models count differently, so compare servers with each other rather than reading a figure as exact for every model. Clients also wrap tool lists in their own format, which adds a little. The counts include output schemas, which not every client passes to the model; where a server declares them, the table also gives the count without them.</li>
-    <li><strong>Earlier figures were estimates.</strong> The first survey, and lint, estimate tokens as characters divided by four, which comes out about 13% higher than o200k across the survey's servers. The data files keep both. Thanks to a reader on LinkedIn whose question led to the real counts.</li>
+    <li><strong>Earlier figures were estimates.</strong> The first survey estimated tokens as characters divided by four, which comes out about 13% higher than o200k across the survey's servers. The data files keep both. Thanks to a reader on LinkedIn whose question led to the real counts. Lint still estimates by default; <code>mcp-master-tester lint --tokenizer o200k</code> counts the way this page does, so a server's own CI budget can match these numbers.</li>
     <li><strong>Settings change the numbers.</strong> Several servers can expose fewer tools through their options. These figures are for the defaults.</li>
     <li><strong>The data:</strong> every month's numbers are in <a href="https://github.com/simplymanas/mcp-master-tester/tree/main/docs/scorecard" target="_blank" rel="noopener">docs/scorecard</a> as JSON.</li>
   </ul>
