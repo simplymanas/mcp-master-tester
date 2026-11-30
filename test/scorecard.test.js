@@ -128,6 +128,8 @@ test('serverMetrics: the first survey\'s measures, plus what changed since last 
   assert.equal(counted.o200k, countTokens(tools.map((t) => JSON.stringify(t)).join('')));
   assert.ok(counted.o200kWithoutOutputSchemas < counted.o200k);
   assert.equal(shownTokens(counted), counted.o200k, 'the page shows the real count when there is one');
+  assert.deepEqual(counted.largest, { name: 'read_doc', tokens: m.largest.tokens, o200k: countTokens(JSON.stringify(tools[0])) }, 'the largest tool by real count');
+  assert.equal(m.largest.o200k, undefined);
   assert.equal(shownTokens(m), m.tokens);
   assert.deepEqual([m.labelled, m.readOnly, m.destructive, m.noDescription, m.params, m.paramsNoDescription, m.outputSchemas], [2, 1, 1, 1, 3, 2, 1]);
   assert.equal(m.lint.error, 1, 'the input schema that is not an object');
@@ -175,6 +177,20 @@ test('the page escapes what servers and the registry say, and shows no error tex
   assert.ok(loaded.includes('site.css'));
   assert.deepEqual(loaded.filter((u) => /^(?:[a-z]+:)?\/\//i.test(u)), [], 'the page loads nothing from other hosts');
   assert.ok(Object.values(REASONS).every((r) => !/[<>]/.test(r)));
+});
+
+test('the table names each server\'s largest tool, by the count the page shows', () => {
+  const plan = planFor([{ id: 'docs', name: 'Docs', by: 'd', rank: 1, downloads: 5, source: 'top', package: { type: 'npm', identifier: 'docs', version: '1' }, command: ['x'], env: {}, needs: [] },
+    { id: 'one', name: 'One', by: 'o', rank: 2, downloads: 4, source: 'top', package: { type: 'npm', identifier: 'one', version: '1' }, command: ['x'], env: {}, needs: [] }]);
+  const scan = mkdtempSync(path.join(os.tmpdir(), 'mcpt-sc-'));
+  const big = { name: 'search_docs', description: 'Search the documents by text. '.repeat(10), inputSchema: { type: 'object' } };
+  writeFileSync(path.join(scan, 'docs.json'), JSON.stringify({ id: 'docs', ok: true, server: { name: 'docs' }, tools: [{ name: 'read_doc', inputSchema: { type: 'object' } }, big] }));
+  writeFileSync(path.join(scan, 'one.json'), JSON.stringify({ id: 'one', ok: true, server: { name: 'one' }, tools: [{ name: 'only_tool', inputSchema: { type: 'object' } }] }));
+  const html = renderPage(buildScorecard(plan, scan, null, '9.9.9'));
+  rmSync(scan, { recursive: true, force: true });
+  assert.match(html, new RegExp(`largest: search_docs \\(${countTokens(JSON.stringify(big))}\\)`));
+  assert.doesNotMatch(html, /largest: only_tool/, 'not for a server with one tool');
+  assert.match(html, /lint --tokenizer o200k<\/code> counts the way this page does/);
 });
 
 test('baseline.json: the first survey\'s servers, each with a command or a URL', () => {

@@ -176,7 +176,10 @@ export function serverMetrics(tools, { count } = {}) {
   const real = (list) => (count ? count(list.map((t) => JSON.stringify(t)).join('')) : undefined);
   const findings = (() => { try { return lintTools(tools); } catch { return []; } })();
   const params = tools.flatMap((t) => Object.values(t.inputSchema?.properties ?? {}));
-  const big = tools.reduce((a, t) => (!a || size(t) > size(a) ? t : a), null);
+  // The largest tool by the same measure the page shows: the real count when there is one.
+  const weigh = count ? (t) => count(JSON.stringify(t)) : size;
+  const weights = new Map(tools.map((t) => [t, weigh(t)]));
+  const big = tools.reduce((a, t) => (!a || weights.get(t) > weights.get(a) ? t : a), null);
   const ann = (t) => (t.annotations && typeof t.annotations === 'object' ? t.annotations : {});
   return {
     tools: tools.length,
@@ -185,7 +188,7 @@ export function serverMetrics(tools, { count } = {}) {
     tokensWithoutOutputSchemas: tokens(withoutOut.reduce((n, t) => n + size(t), 0)),
     o200k: real(tools),
     o200kWithoutOutputSchemas: real(withoutOut),
-    largest: big ? { name: big.name, tokens: tokens(size(big)) } : null,
+    largest: big ? { name: big.name, tokens: tokens(size(big)), ...(count ? { o200k: weights.get(big) } : {}) } : null,
     labelled: tools.filter((t) => t.annotations && Object.keys(t.annotations).length).length,
     readOnly: tools.filter((t) => ann(t).readOnlyHint === true).length,
     destructive: tools.filter((t) => ann(t).destructiveHint === true).length,
