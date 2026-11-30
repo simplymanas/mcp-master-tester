@@ -11,7 +11,7 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 ### Changed
 
 - The scorecard builds commands with the same code, now in `public/registry.js`. It also fills `{placeholders}` from an argument's `variables`, so servers whose entries use them can be measured.
-- The package size budget is 84 kB and the installed-size budget 270 kB, for `public/registry.js` and the registry command.
+- The package size budget is 92 kB and the installed-size budget 300 kB, for the December release's new commands and checks.
 
 ## [1.12.0] - 2026-11-26
 
