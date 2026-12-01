@@ -2,6 +2,12 @@
 
 All notable changes to MCP Master Tester. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Docs: "Shrinking an MCP tool list", a website page on making a tool list smaller: measuring it, a budget in CI, trimming descriptions, indentation, repeated parameter descriptions and output schemas, server options, loading tools on demand, a "list more / run one" pair, per-agent allowlists, what prompt caching does and doesn't fix, and checking tool choice afterwards with eval. From readers' replies to the survey.
+
 ## [1.12.0] - 2026-11-26
 
 ### Added
