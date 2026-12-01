@@ -57,7 +57,11 @@ export function unknownTools(cases, tools) {
 // can hold more (dots, slashes), so those are renamed for the request and mapped back for the report.
 const API_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
-/** MCP tools as Messages API tool definitions, and a map from the names sent back to the MCP names. */
+/**
+ * MCP tools as Messages API tool definitions, and a map from the names sent back to the names to report.
+ * A tool may carry a `label` (another server's tool added with --with, "notes.lock.json/search"), so a
+ * pick of a look-alike from another server can't pass as the right tool.
+ */
 export function toApiTools(tools) {
   const used = new Set();
   const fromApi = new Map();
@@ -65,7 +69,7 @@ export function toApiTools(tools) {
     let name = API_NAME.test(t.name) ? t.name : (t.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'tool');
     for (let n = 2; used.has(name); n++) name = `${name.slice(0, 60)}_${n}`;
     used.add(name);
-    fromApi.set(name, t.name);
+    fromApi.set(name, t.label ?? t.name);
     const schema = isObject(t.inputSchema) ? t.inputSchema : {};
     return {
       name,
@@ -90,6 +94,68 @@ const short = (s, max = 80) => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 const listOf = (names) => names.map((n) => `"${n}"`).join(' or ');
+
+// ---------------------------------------------------------------- providers
+
+// A model given as "openai:<id>" is sent to OpenAI's Chat Completions API (or an OpenAI-compatible one,
+// through OPENAI_BASE_URL); any other name goes to the Anthropic Messages API.
+export const OPENAI_PREFIX = 'openai:';
+export function parseModel(spec) {
+  const s = String(spec).trim();
+  if (s.toLowerCase().startsWith(OPENAI_PREFIX)) {
+    const model = s.slice(OPENAI_PREFIX.length).trim();
+    if (!model) throw new Error(`"${s}" names no model after "openai:"`);
+    return { provider: 'openai', model, label: `${OPENAI_PREFIX}${model}` };
+  }
+  if (!s) throw new Error('a model name is empty');
+  return { provider: 'anthropic', model: s, label: s };
+}
+
+/** The same tools as Chat Completions function definitions. Tool names follow the same rule there. */
+export const toOpenAITools = (apiTools) => apiTools.map((t) => ({
+  type: 'function',
+  function: { name: t.name, ...(t.description ? { description: t.description } : {}), parameters: t.input_schema },
+}));
+
+/**
+ * A Chat Completions response in the shape judgeCase reads (a Messages API message), so both providers
+ * are graded by the same rules. Arguments that aren't valid JSON count as no arguments.
+ */
+export function fromOpenAI(response) {
+  const choice = response?.choices?.[0] ?? {};
+  const msg = choice.message ?? {};
+  if (msg.refusal) return { stop_reason: 'refusal', content: [] };
+  const content = [];
+  if (typeof msg.content === 'string' && msg.content.trim()) content.push({ type: 'text', text: msg.content });
+  const call = (msg.tool_calls ?? []).find((c) => c?.type === 'function' || c?.function);
+  if (call) {
+    let input = null;
+    try { input = JSON.parse(call.function?.arguments || '{}'); } catch { input = null; }
+    content.push({ type: 'tool_use', name: call.function?.name, input });
+  }
+  const stop = { length: 'max_tokens', tool_calls: 'tool_use', content_filter: 'refusal' }[choice.finish_reason] ?? 'end_turn';
+  return { stop_reason: call && stop === 'end_turn' ? 'tool_use' : stop, content };
+}
+
+/** Another server's tools from its lockfile (written by snapshot), labelled with where they came from. */
+export function lockfileTools(lock, label) {
+  return Object.entries(lock?.tools ?? {}).map(([name, t]) => ({ ...t, name, label: `${label}/${name}` }));
+}
+
+/**
+ * Cases whose result differs between runs: [{ i, results: [{ status, chose }] per run }].
+ * Two runs differ on a case when one passes and the other doesn't, or both fail with different picks.
+ */
+export function differences(runs) {
+  const out = [];
+  const n = runs[0]?.results.length ?? 0;
+  for (let i = 0; i < n; i++) {
+    const each = runs.map((r) => r.results[i]);
+    const keys = new Set(each.map((r) => (r.status === 'pass' ? 'pass' : `${r.status}:${r.chose ?? ''}`)));
+    if (keys.size > 1) out.push({ i, results: each.map((r) => ({ status: r.status, chose: r.chose })) });
+  }
+  return out;
+}
 
 /**
  * Grades one case from the model's response (a Messages API message).

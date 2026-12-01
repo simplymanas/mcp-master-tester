@@ -1,7 +1,7 @@
 // Unit tests for public/evals.js: the cases file, the tool list sent to the model, and grading.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel } from '../public/evals.js';
+import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from '../public/evals.js';
 
 const toolUse = (name, input = {}) => ({ stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: '' }, { type: 'tool_use', id: 't1', name, input }] });
 const text = (s) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: s }] });
@@ -88,4 +88,38 @@ test('counts, pass rate and mix-ups', () => {
   assert.equal(passRate({ pass: 2, fail: 1, error: 0 }), 66, 'rounded down, so 66% never passes a 67% bar');
   assert.deepEqual(mixUps(cases, results), [{ pair: 'get_forecast → get_weather', n: 2 }]);
   assert.deepEqual(cases.map(caseLabel), ['get_forecast', 'get_forecast', 'a', '(no tool)']);
+});
+
+test('parseModel: "openai:" goes to OpenAI, anything else to Anthropic', () => {
+  assert.deepEqual(parseModel('openai:gpt-test'), { provider: 'openai', model: 'gpt-test', label: 'openai:gpt-test' });
+  assert.deepEqual(parseModel(' claude-opus-5-5 '), { provider: 'anthropic', model: 'claude-opus-5-5', label: 'claude-opus-5-5' });
+  assert.throws(() => parseModel('openai:'), /names no model/);
+});
+
+test('fromOpenAI turns a Chat Completions answer into the shape judgeCase grades', () => {
+  const c = { name: null, prompt: 'x', expect: ['get_weather'], args: { city: 'pune' } };
+  const call = (args, finish = 'tool_calls') => ({ choices: [{ finish_reason: finish, message: { content: null, tool_calls: [{ type: 'function', function: { name: 'get_weather', arguments: args } }] } }] });
+  assert.equal(judgeCase(c, fromOpenAI(call('{"city":"Pune"}'))).status, 'pass');
+  assert.match(judgeCase(c, fromOpenAI(call('{not json'))).msg, /"city" was not set/, 'arguments that are not JSON count as none');
+  assert.equal(judgeCase(c, fromOpenAI(call('{"city":"Pune"}', 'stop'))).status, 'pass', 'some endpoints finish with "stop" after a tool call');
+  assert.equal(fromOpenAI({ choices: [{ finish_reason: 'stop', message: { refusal: 'No.' } }] }).stop_reason, 'refusal');
+  assert.match(judgeCase(c, fromOpenAI({ choices: [{ finish_reason: 'stop', message: { content: 'Sunny, probably.' } }] })).msg, /called no tool.*It said: "Sunny, probably\."/);
+  assert.equal(fromOpenAI({ choices: [{ finish_reason: 'length', message: { content: '' } }] }).stop_reason, 'max_tokens');
+  assert.deepEqual(toOpenAITools([{ name: 'a', description: 'A.', input_schema: { type: 'object' } }]), [{ type: 'function', function: { name: 'a', description: 'A.', parameters: { type: 'object' } } }]);
+});
+
+test('lockfileTools labels another server\'s tools, so a clash can\'t pass as the right pick', () => {
+  const extra = lockfileTools({ tools: { get_weather: { description: 'Other.', inputSchema: { type: 'object' } } } }, 'other.lock.json');
+  assert.deepEqual(extra.map((t) => [t.name, t.label]), [['get_weather', 'other.lock.json/get_weather']]);
+  const api = toApiTools([{ name: 'get_weather', inputSchema: { type: 'object' } }, ...extra]);
+  assert.deepEqual(api.tools.map((t) => t.name), ['get_weather', 'get_weather_2']);
+  assert.equal(api.fromApi.get('get_weather_2'), 'other.lock.json/get_weather');
+  const c = { name: null, prompt: 'x', expect: ['get_weather'], args: null };
+  assert.equal(judgeCase(c, { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'get_weather_2', input: {} }] }, api.fromApi).status, 'fail');
+});
+
+test('differences: cases where runs disagree', () => {
+  const r = (status, chose = null) => ({ status, chose });
+  const runs = [{ results: [r('pass', 'a'), r('fail', 'b'), r('fail', 'b'), r('pass', 'a')] }, { results: [r('pass', 'a'), r('fail', 'c'), r('fail', 'b'), r('fail', 'z')] }];
+  assert.deepEqual(differences(runs).map((d) => d.i), [1, 3]);
 });

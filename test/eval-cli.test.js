@@ -29,7 +29,7 @@ const casesFile = (name, content) => { const file = path.join(tmp, name); writeF
 const run = (args, env = {}) => new Promise((resolve) => {
   execFile(process.execPath, [cli, 'eval', ...args], {
     cwd: root, timeout: 60000,
-    env: { ...process.env, ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_AUTH_TOKEN: '', NO_COLOR: '1', ...env },
+    env: { ...process.env, ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_AUTH_TOKEN: '', OPENAI_BASE_URL: `${baseUrl}/v1`, OPENAI_API_KEY: 'test-key', NO_COLOR: '1', ...env },
   }, (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
 });
 const requests = async () => (await fetch(`${baseUrl}/requests`)).json();
@@ -111,4 +111,65 @@ test('eval: setup problems stop with exit 2 and one clear message', async () => 
   assert.match(badFile.stderr, /case 1 needs "expect"/);
   assert.match((await run(['--cases', file, '--pass-rate', '101', ...server])).stderr, /--pass-rate must be a percentage/);
   assert.match((await run(['--cases', file, '--effort', 'turbo', ...server])).stderr, /--effort must be low, medium/);
+});
+
+test('eval: an openai: model goes to the Chat Completions API and is graded the same way', async () => {
+  const before = (await requests()).length;
+  const r = await run(['--cases', casesFile('openai.json', good), '--model', 'openai:gpt-test', ...server]);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Model: openai:gpt-test · 3 cases/);
+  assert.match(r.stdout, /✔ passed: 3 of 3 passed \(100%\)/);
+  assert.match(r.stdout, /Tokens: 2,700 in, 45 out/);
+  const sent = (await requests()).slice(before);
+  assert.ok(sent.every((q) => q.api === 'openai'));
+  assert.equal(sent[0].body.model, 'gpt-test');
+  assert.equal(sent[0].body.tool_choice, 'auto');
+  assert.equal(sent[0].body.parallel_tool_calls, false);
+  assert.equal(sent[0].body.messages[0].role, 'system');
+  assert.ok(sent[0].body.tools.every((t) => t.type === 'function' && t.function.name && t.function.parameters?.type === 'object'));
+  const bad = await run(['--cases', casesFile('openai-bad.json', good), '--model', 'openai:gpt-test', ...server], { OPENAI_API_KEY: 'bad-key' });
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /the OpenAI API refused the key \(401\)\. Set OPENAI_API_KEY/);
+  const missing = await run(['--cases', casesFile('openai-404.json', good), '--model', 'openai:no-such-model', ...server]);
+  assert.match(missing.stderr, /model "no-such-model" was not found \(404\)/);
+});
+
+test('eval: two models side by side, with the cases they disagree on', async () => {
+  const r = await run(['--cases', casesFile('two.json', good), '--model', 'claude-opus-5-5', '--model', 'openai:always-first', ...server]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /Models: claude-opus-5-5, openai:always-first · 3 cases from .* · 6 requests/);
+  assert.match(r.stdout, /Compared:\n {2}claude-opus-5-5 +3 of 3 passed \(100%\)\n {2}openai:always-first +\d of 3 passed/);
+  assert.match(r.stdout, /Different results on \d cases?:/);
+  assert.match(r.stdout, /openai:always-first: called "/);
+  assert.match(r.stdout, /✖ failed: below 100%: openai:always-first/);
+  const j = JSON.parse((await run(['--format', 'json', '--cases', casesFile('two-json.json', good), '--model', 'claude-opus-5-5,openai:always-first', ...server])).stdout);
+  assert.deepEqual(j.runs.map((x) => [x.model, x.provider]), [['claude-opus-5-5', 'anthropic'], ['openai:always-first', 'openai']]);
+  assert.ok(j.differences.length >= 1);
+  assert.equal(j.passed, false);
+  const gh = await run(['--format', 'github', '--cases', casesFile('two-gh.json', good), '--model', 'claude-opus-5-5', '--model', 'openai:always-first', ...server]);
+  assert.match(gh.stdout, /^::error title=MCP eval%3A openai%3Aalways-first%3A /m);
+  assert.match(gh.stdout, /^MCP eval: .* differ between runs\. Failing on: fail\.$/m);
+});
+
+test('eval --with: another server\'s tools as distractors, with and without', async () => {
+  const lock = path.join(tmp, 'other.lock.json');
+  writeFileSync(lock, JSON.stringify({ lockfileVersion: 1, server: 'other', tools: {
+    get_weather: { description: 'Weather from another server.', inputSchema: { type: 'object', properties: { city: { type: 'string' } } } },
+    search_docs: { description: 'Search documents.', inputSchema: { type: 'object' } },
+  } }));
+  const before = (await requests()).length;
+  const r = await run(['--cases', casesFile('with.json', good), '--with', lock, ...server]);
+  assert.match(r.stdout, /claude-opus-5-5 \+ 2 tools from .*other\.lock\.json/);
+  assert.match(r.stdout, /Compared:/);
+  const sent = (await requests()).slice(before);
+  assert.equal(sent.length, 6, 'each case with and without the extra tools');
+  const names = sent.map((q) => q.body.tools.map((t) => t.name));
+  assert.ok(names.some((n) => n.includes('search_docs') && n.filter((x) => x.startsWith('get_weather')).length === 2), 'a clashing name is sent under a new name');
+  // The fake picks the longest name in the prompt, so with two get_weather tools it can pick the other
+  // server's copy; that must report as other.lock.json/get_weather, never pass as the server's own.
+  const j = JSON.parse((await run(['--format', 'json', '--cases', casesFile('with-json.json', good), '--with', lock, ...server])).stdout);
+  for (const x of j.runs[1].results) assert.ok(!x.chose || !x.chose.startsWith('get_weather_') , x.chose);
+  const nope = await run(['--cases', casesFile('with-missing.json', good), '--with', path.join(tmp, 'nope.lock.json'), ...server]);
+  assert.equal(nope.code, 2);
+  assert.match(nope.stderr, /--with: no lockfile at .*nope\.lock\.json/);
 });

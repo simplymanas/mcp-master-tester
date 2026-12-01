@@ -402,6 +402,30 @@ Each case is one request to the Anthropic API, with your server's real tool list
 - Models vary a little between runs, so `--pass-rate 90` passes when 90% of cases do. `--fail-on never` only reports.
 - The Anthropic SDK is installed only for `eval`, so everything else keeps two dependencies: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
 
+### Compare models, and add other servers' tools
+
+A confusable pair can trip one model and not another. Give `--model` more than once, and each case runs on each model; prefix OpenAI models with `openai:`. The report gives each model's pass rate and lists the cases where they differ:
+
+```bash
+npx -p mcp-master-tester -p @anthropic-ai/sdk -p openai mcp-master-tester eval \
+  --model claude-opus-5-5 --model openai:<model> -- node dist/index.js
+```
+
+```text
+Compared:
+  claude-opus-5-5   12 of 12 passed (100%)
+  openai:<model>    10 of 12 passed (83%)
+
+Different results on 2 cases:
+  find_user  Find the user with email ana@example.com
+               claude-opus-5-5: pass
+               openai:<model>: called "get_user"
+```
+
+In a real agent, your tools sit next to other servers' tools. `--with other.lock.json` adds another server's tool list, saved with `snapshot --out other.lock.json`, and runs every case with and without it, so you can see whether a larger list changes the model's choice. A pick of the other server's look-alike is reported under its own name (`other.lock.json/search`) and fails the case.
+
+Each extra model or `--with` multiplies the requests, and each request is billed. OpenAI models need `OPENAI_API_KEY` and the `openai` package (`npx -p openai`, or `npm install --save-dev openai`). `OPENAI_BASE_URL` points it at any API compatible with OpenAI's Chat Completions, such as a local model server. `--effort` applies to Claude models only. In the GitHub Action, set `eval-model` to a comma-separated list, `openai-api-key`, and `eval-with`.
+
 ## Check your registry entry
 
 Publishing to the [official MCP Registry](https://registry.modelcontextprotocol.io) means writing a `server.json`, and clients build the command that starts your server from it. An entry can pass the registry's validation and still give a command that doesn't start the server. `registry` checks the file the way the registry's schema defines it, and shows the command clients will run:
