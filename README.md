@@ -19,7 +19,7 @@ Point it at a server, either a local command over stdio or a remote URL over Str
 
 **[Website and docs](https://simplymanas.github.io/mcp-master-tester/)** · **[Tutorial](https://medium.com/simplymanas/testing-any-mcp-server-step-by-step-with-mcp-master-tester-5b5cf4c0cc35)** · **[Video](https://www.youtube.com/watch?v=XXQ25jPZsh0)** · **[Survey: how much context 28 MCP servers use](https://simplymanas.github.io/mcp-master-tester/survey.html)**
 
-**New in 1.11:** `lint --tokenizer o200k` counts the [token budget](#token-budget) with OpenAI's tokenizer instead of estimating. 1.10 added the budget, which fails CI when your tool list grows past it, and shows where the size comes from. 1.9 added [tool-selection evals](#tool-selection-evals), to check that a model picks the right tool, and 1.8 [catching breaking changes](#breaking-changes) with a lockfile, and 1.6 the [GitHub Action](#github-action). Earlier changes are in the [CHANGELOG](CHANGELOG.md).
+**New in 1.13:** `registry` checks a server.json and the command it gives clients, [before you publish](#check-your-registry-entry); `lint --time-sensitive` makes tools whose results go stale say how old they are; and `eval` compares models, including OpenAI's or a local one, with other servers' tools added as distractors. 1.11 and 1.10 added the [token budget](#token-budget), counted with OpenAI's tokenizer if you like, 1.9 [tool-selection evals](#tool-selection-evals), 1.8 [catching breaking changes](#breaking-changes) with a lockfile, and 1.6 the [GitHub Action](#github-action). Earlier changes are in the [CHANGELOG](CHANGELOG.md).
 
 Open source and looking for collaborators: see [Contributing](#contributing), first-timers welcome. If it's useful to you, a [star on GitHub](https://github.com/simplymanas/mcp-master-tester) helps other people find it.
 
@@ -94,16 +94,16 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.4.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.13.0 | MCP Inspector 2.15.0 |
 |---|---|---|
 | Runtime dependencies | 2 | 22 |
 | Packages installed | 96 | 121 |
 | Size on disk after install | 27 MB | 100 MB |
-| The package itself, unpacked | 173 kB | 6.6 MB |
+| The package itself, unpacked | 286 kB | 6.6 MB |
 
-Measured on 2026-11-12 with `npm install <package>` in an empty folder on macOS. The two tools differ in scope, so this compares install weight only.
+Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-03, MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **Two dependencies:** the official MCP SDK and Express. (`eval` also needs the Anthropic SDK, installed only when you use it.) Nearly all of the 27 MB is the SDK's own dependency tree; this project's code is a 70 kB download.
+- **Two dependencies:** the official MCP SDK and Express. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 27 MB is the SDK's own dependency tree; this project's code is an 88 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -197,7 +197,7 @@ The outputs `lint`, `smoke`, `diff` and `eval` are `passed`, `failed`, `error` (
 
 By default the smoke test only calls tools marked read-only, with made-up arguments. If the server in CI holds anything you care about, list the tools to run in `tools`.
 
-`@v1` follows the latest 1.x release. To stay on one version, use `@v1.12.0` or a commit SHA.
+`@v1` follows the latest 1.x release. To stay on one version, use `@v1.13.0` or a commit SHA.
 
 ## Lint in CI
 

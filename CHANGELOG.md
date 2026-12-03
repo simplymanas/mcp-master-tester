@@ -4,20 +4,21 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-03
+
 ### Added
 
 - **`registry`: check a server.json for the official MCP Registry.** Clients build the command that starts a server from its registry entry, so an entry that passes the registry's validation can still give one that doesn't work. `mcp-master-tester registry [server.json]` checks the fields the registry requires and the mistakes that break installs, and prints the command each package gives clients. The mistakes: server arguments put in `runtimeArguments`, where npx or uvx reads them as the package to run; a positional argument with only a `valueHint`, which clients leave off; a wrong or missing `runtimeHint`; secrets with defaults; unfilled `{placeholders}`; and http remotes. `--name <server>` checks an entry already published. `--start` starts each npm and PyPI package and remote the way the entry says, and lists its tools. It never starts a command that would run a different package. The GitHub Action runs it when `checks` lists `registry`, with new inputs `server-json`, `registry-fail-on` and `registry-start`, and a `registry` output. Found by the monthly scorecard, where entries for Firebase and Scrapling don't start the way the registry describes them.
 - Docs: "Shrinking an MCP tool list", a website page on making a tool list smaller: measuring it, a budget in CI, trimming descriptions, indentation, repeated parameter descriptions and output schemas, server options, loading tools on demand, a "list more / run one" pair, per-agent allowlists, what prompt caching does and doesn't fix, and checking tool choice afterwards with eval. From readers' replies to the survey.
-
 - **Lint: time-sensitive tools must say how old their results are.** `lint --time-sensitive <tool>` (repeatable or comma-separated) fails unless the tool's output schema declares a source timestamp (`source_updated_at`, `updated_at`, `last_modified`, `as_of` and similar, at any depth) that is required and can't be null. MCP results carry no HTTP headers, so this is the only place a result's age can be promised. It warns when there's no fetched-at time, and gives an info finding for an unlisted tool that returns prices, statuses or stock levels. Nothing changes unless tools are listed. The GitHub Action has a matching `time-sensitive-tools` input. From a discussion among people testing agents against bad data, two of whom built this check by hand.
-
 - **eval: compare models, including OpenAI's.** `--model` can be given more than once (or comma-separated); each case runs on each model, and the report gives each pass rate and lists the cases where the models differ. A model written as `openai:<model>` is called through OpenAI's Chat Completions API, so `OPENAI_BASE_URL` can point at any compatible API. Both are graded by the same rules. Suggested by Praneeth P K, to see whether a pair like get_user and getUsers trips one model but not another.
 - **eval --with: other servers' tools as distractors.** `--with other.lock.json` adds another server's tool list (a lockfile from `snapshot`) and runs every case with and without it, so the report shows whether a larger tool list changes the model's choice. A pick of the other server's look-alike is reported under its own name and fails. Also suggested by Praneeth P K.
 - The GitHub Action takes a comma-separated `eval-model`, and new `openai-api-key` and `eval-with` inputs.
+- Checked against the real APIs before release: Claude (claude-opus-5-5) through Anthropic's API, and the `openai:` path through Ollama's OpenAI-compatible API (qwen2:7b). OpenAI's own service was not part of that check.
 
 ### Changed
 
-- `openai` is a third optional peer dependency, loaded only for `openai:` models; without it, eval says how to add it. The package keeps two runtime dependencies.
+- `openai` is a third optional peer dependency, loaded only for `openai:` models; without it, eval says how to add it. The package keeps two runtime dependencies, and installs the same 96 packages (27 MB).
 - The scorecard builds commands with the same code, now in `public/registry.js`. It also fills `{placeholders}` from an argument's `variables`, so servers whose entries use them can be measured.
 - The package size budget is 92 kB and the installed-size budget 300 kB, for the December release's new commands and checks.
 
@@ -276,6 +277,9 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.12.0...v1.13.0
+[1.12.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.8.0...v1.9.0
