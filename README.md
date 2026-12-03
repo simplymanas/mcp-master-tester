@@ -473,7 +473,7 @@ Browser UI ──REST──▶ Express backend ──MCP──▶ your server (s
            ◀──SSE───  (one MCP Client per session; streams RPC frames, stderr, logs, elicitations)
 ```
 
-The project layout, the REST API and how to run the tests are in [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
+The full walk-through, from the messages on the wire to the backend, lint, the smoke test, the lockfile diff, evals and the registry check, is on the website: [How MCP Master Tester works](https://simplymanas.github.io/mcp-master-tester/how-it-works.html). The project layout, the REST API and how to run the tests are in [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
 ## Security
 
