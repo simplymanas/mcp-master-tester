@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>How MCP Master Tester works · MCP Master Tester</title>
+  <meta name="description" content="What an MCP server does on the wire, and how MCP Master Tester connects to one, calls it, lints it, smoke-tests it, diffs it, runs tool-selection evals and checks its registry entry.">
+  <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/how-it-works.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How MCP Master Tester works">
+  <meta property="og:description" content="The MCP protocol from the server's side, then the tester's internals: the backend, lint, the smoke test, the lockfile diff, evals, the registry check and the GitHub Action.">
+  <meta property="og:url" content="https://simplymanas.github.io/mcp-master-tester/how-it-works.html">
+  <meta property="og:image" content="https://simplymanas.github.io/mcp-master-tester/screenshot-lint.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M8 1l7 7-7 7-7-7z%27 fill=%27%234f9cf9%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="how-it-works.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7 7-7 7-7-7z"/></svg>MCP Master Tester</a>
+    <nav class="site-nav" aria-label="Site">
+      <a href="./" class="hide-sm">Home</a>
+      <a href="guide.html">Docs</a>
+      <a href="survey.html" class="hide-sm">Survey</a>
+      <a href="scorecard.html">Scorecard</a>
+      <a href="https://github.com/simplymanas/mcp-master-tester" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hiw">
+<nav class="contents" aria-label="Contents">
+  <p class="nav-title">Contents</p>
+  <ol>
+    <li><a href="#overview">The short version</a></li>
+    <li class="group">The MCP server side</li>
+    <li><a href="#mcp">What an MCP server is</a></li>
+    <li><a href="#lifecycle">A session, message by message</a></li>
+    <li><a href="#transports">Three transports</a></li>
+    <li><a href="#tools">A tool and its result</a></li>
+    <li><a href="#errors">Two kinds of failure</a></li>
+    <li class="group">Inside the tester</li>
+    <li><a href="#call">One tool call, end to end</a></li>
+    <li><a href="#backend">The backend</a></li>
+    <li><a href="#page">The page</a></li>
+    <li><a href="#lint">Lint</a></li>
+    <li><a href="#smoke">Smoke test</a></li>
+    <li><a href="#cli">Command line</a></li>
+    <li class="group">Guarding a server in CI</li>
+    <li><a href="#budget">Token budget</a></li>
+    <li><a href="#diff">Lockfile diff</a></li>
+    <li><a href="#evals">Tool-selection evals</a></li>
+    <li><a href="#freshness">Time-sensitive tools</a></li>
+    <li><a href="#registry">Registry entry check</a></li>
+    <li><a href="#action">GitHub Action</a></li>
+    <li><a href="#scorecard">The monthly scorecard</a></li>
+    <li><a href="#security">Security model</a></li>
+    <li class="group">Reference</li>
+    <li><a href="#checklist">What your server must do</a></li>
+    <li><a href="#limits">What it doesn't do</a></li>
+    <li><a href="#files">File map</a></li>
+  </ol>
+</nav>
+
+<main>
+<div class="intro">
+  <p class="eyebrow">Technical guide · version 1.13.0</p>
+  <h1>How MCP Master Tester works</h1>
+  <p class="lede">What an MCP server does on the wire, and how the tester connects to one, calls it, checks it, and guards it in CI, showing you every message along the way.</p>
+  <div class="facts">
+    <span><b>2</b>runtime dependencies</span>
+    <span><b>4,078</b>lines of JavaScript</span>
+    <span><b>179</b>automated tests</span>
+    <span><b>0</b>build steps</span>
+  </div>
+</div>
+
+<section id="overview">
+  <h2>The short version</h2>
+  <p>An AI application connects to an MCP server, reads its list of tools, and calls them when the model decides to. MCP Master Tester does exactly the same thing, but for a person. Where the model would write arguments, you get a form. Where the application would hide the traffic, you see every message.</p>
+  <p>It has three parts. The page in your browser is the screen. A small Node program on your machine does the actual talking, because a web page can't start a process and can't freely call other servers. Your MCP server is on the far side.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-arch" viewBox="0 0 760 424" width="760" height="424" role="img" aria-label="The browser page talks to a local Node backend over REST and an event stream; the backend talks to the MCP server in JSON-RPC. The command line uses the same client and rule files without the browser; the GitHub Action runs the command line, and only eval talks to a model API."><defs><marker id="d-arch-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><rect x="8" y="18" width="206" height="190" rx="10" class="d-box"/><text x="111" y="42" text-anchor="middle" class="d-title">Browser tab</text><text x="24" y="68" text-anchor="start" class="d-code">app.js</text><text x="200" y="68" text-anchor="end" class="d-sub">screen and state</text><text x="24" y="90" text-anchor="start" class="d-code">forms.js</text><text x="200" y="90" text-anchor="end" class="d-sub">schema to form</text><text x="24" y="112" text-anchor="start" class="d-code">lint.js</text><text x="200" y="112" text-anchor="end" class="d-sub">the rules</text><text x="24" y="134" text-anchor="start" class="d-code">smoke.js</text><text x="200" y="134" text-anchor="end" class="d-sub">plan and judge</text><text x="111" y="156" text-anchor="middle" class="d-sub">plain JavaScript, no framework</text><rect x="277" y="18" width="206" height="190" rx="10" class="d-box d-accent"/><text x="380" y="42" text-anchor="middle" class="d-title">Local backend (Node)</text><text x="293" y="68" text-anchor="start" class="d-code">server.js</text><text x="469" y="68" text-anchor="end" class="d-sub">Express</text><text x="293" y="90" text-anchor="start" class="d-code">Session</text><text x="469" y="90" text-anchor="end" class="d-sub">one per connection</text><text x="293" y="112" text-anchor="start" class="d-code">SDK Client</text><text x="469" y="112" text-anchor="end" class="d-sub">speaks MCP</text><text x="293" y="134" text-anchor="start" class="d-code">tap</text><text x="469" y="134" text-anchor="end" class="d-sub">copies every frame</text><text x="380" y="156" text-anchor="middle" class="d-sub">listens on 127.0.0.1 only</text><rect x="546" y="18" width="206" height="190" rx="10" class="d-box"/><text x="649" y="42" text-anchor="middle" class="d-title">Your MCP server</text><text x="562" y="68" text-anchor="start" class="d-code">tools</text><text x="738" y="68" text-anchor="end" class="d-sub">functions to call</text><text x="562" y="90" text-anchor="start" class="d-code">resources</text><text x="738" y="90" text-anchor="end" class="d-sub">data to read</text><text x="562" y="112" text-anchor="start" class="d-code">prompts</text><text x="738" y="112" text-anchor="end" class="d-sub">message templates</text><text x="649" y="134" text-anchor="middle" class="d-sub"></text><text x="649" y="156" text-anchor="middle" class="d-sub">a child process, or a URL</text><path d="M214,84 L274,84" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><path d="M277,134 L217,134" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-arch-a)"/><text x="246" y="74" text-anchor="middle" class="d-code">REST</text><text x="246" y="154" text-anchor="middle" class="d-code">events</text><path d="M483,98 L543,98" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><path d="M546,122 L486,122" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><text x="514" y="86" text-anchor="middle" class="d-code">JSON-RPC</text><rect x="277" y="252" width="206" height="62" rx="10" class="d-box d-accent"/><text x="380" y="276" text-anchor="middle" class="d-title">Command line</text><text x="293" y="298" text-anchor="start" class="d-code">cli.js</text><text x="469" y="298" text-anchor="end" class="d-sub">six commands</text><path d="M483,283 L649,283 L649,211" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><text x="566" y="274" text-anchor="middle" class="d-code">JSON-RPC</text><text x="566" y="302" text-anchor="middle" class="d-sub">same SDK Client, no browser</text><path d="M111,208 L111,283 L274,283" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 4"/><text x="194" y="274" text-anchor="middle" class="d-sub">same rule files</text><text x="194" y="302" text-anchor="middle" class="d-sub">from public/</text><rect x="8" y="352" width="206" height="54" rx="10" class="d-box"/><text x="111" y="374" text-anchor="middle" class="d-title">GitHub Action</text><text x="111" y="394" text-anchor="middle" class="d-code">action/run.mjs</text><path d="M214,379 L330,379 L330,317" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><text x="272" y="371" text-anchor="middle" class="d-sub">runs</text><rect x="546" y="352" width="206" height="54" rx="10" class="d-box"/><text x="649" y="374" text-anchor="middle" class="d-title">Model API</text><text x="649" y="394" text-anchor="middle" class="d-sub">Anthropic, or OpenAI-compatible</text><path d="M430,314 L430,379 L543,379" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-arch-a)"/><text x="487" y="371" text-anchor="middle" class="d-sub">eval only</text></svg></div>
+    <figcaption><b>The parts and what flows between them.</b> Solid arrows are requests and replies. The dashed arrow is a one-way event stream that copies every protocol message to the page. The command line reaches the server through the same client and imports the same rule files as the page. Only <code>eval</code> talks to a model, and it never calls a tool. The GitHub Action is a thin wrapper that runs the command line.</figcaption>
+  </figure>
+  <p>The same checks run without the page, from the command line and in CI: lint the tool definitions, call the read-only tools, fail a pull request when the tool list breaks callers or grows past a token budget, ask a model whether it picks the right tool, and check the entry you publish to the MCP Registry.</p>
+  <p>The rest of this guide has three parts. The first explains MCP from the server's side: what messages arrive, what must go back. The second follows those messages through the tester. The third covers the checks built for CI.</p>
+</section>
+
+<section id="mcp">
+  <p class="part">The MCP server side</p>
+  <h2>What an MCP server is</h2>
+  <p>The Model Context Protocol is an agreement about how an AI application asks an outside program for help. The outside program is the <strong>server</strong>. The application is the <strong>client</strong>. A server offers three kinds of things:</p>
+  <div class="scroll"><table>
+    <tr><th>Kind</th><th>What it is</th><th>Who decides to use it</th><th>Methods</th></tr>
+    <tr><td><strong>Tools</strong></td><td class="wrap">Functions with typed arguments: search, create a ticket, run a query</td><td class="wrap">The model</td><td class="wrap"><code>tools/list</code> <code>tools/call</code></td></tr>
+    <tr><td><strong>Resources</strong></td><td class="wrap">Data addressed by a URI: a file, a row, a document</td><td class="wrap">The application</td><td class="wrap"><code>resources/list</code> <code>resources/templates/list</code> <code>resources/read</code></td></tr>
+    <tr><td><strong>Prompts</strong></td><td class="wrap">Message templates with arguments</td><td class="wrap">The user</td><td class="wrap"><code>prompts/list</code> <code>prompts/get</code></td></tr>
+  </table></div>
+  <p>Everything travels as <strong>JSON-RPC 2.0</strong>, which has only three message shapes:</p>
+  <div class="scroll"><table>
+    <tr><th>Shape</th><th>Has</th><th>Meaning</th></tr>
+    <tr><td>Request</td><td class="wrap"><code>id</code>, <code>method</code>, <code>params</code></td><td class="wrap">Do this and answer me. The <code>id</code> ties the answer to the question.</td></tr>
+    <tr><td>Response</td><td class="wrap">the same <code>id</code>, and either <code>result</code> or <code>error</code></td><td class="wrap">The answer to exactly one request.</td></tr>
+    <tr><td>Notification</td><td class="wrap"><code>method</code>, <code>params</code>, no <code>id</code></td><td class="wrap">For your information. Nobody replies.</td></tr>
+  </table></div>
+  <p>Both sides can send requests. Most go from client to server, but a server can also ask the client something, such as a question for the user. That detail shapes the tester's design, as the <a href="#backend">backend section</a> shows.</p>
+</section>
+
+<section id="lifecycle">
+  <h2>A session, message by message</h2>
+  <p>Every connection opens with a three-message handshake. After that the client discovers what the server has, then uses it.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-life" viewBox="0 0 760 790" width="760" height="790" role="img" aria-label="An MCP session: a three-message handshake, discovery of tools, resources and prompts, then calls; the server can also send notifications and requests of its own."><defs><marker id="d-life-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><line x1="150" y1="54" x2="150" y2="784" class="d-life"/><line x1="610" y1="54" x2="610" y2="784" class="d-life"/><rect x="66" y="8" width="168" height="46" rx="8" class="d-box d-accent"/><text x="150" y="28" text-anchor="middle" class="d-title">Client</text><text x="150" y="44" text-anchor="middle" class="d-sub">the tester, or an AI app</text><rect x="526" y="8" width="168" height="46" rx="8" class="d-box"/><text x="610" y="28" text-anchor="middle" class="d-title">MCP server</text><text x="610" y="44" text-anchor="middle" class="d-sub">your code</text><rect x="0" y="69" width="760" height="21" class="d-band"/><text x="12" y="84" text-anchor="start" class="d-sep">HANDSHAKE</text><line x1="150" y1="118" x2="607" y2="118" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="111" text-anchor="middle" class="d-code">initialize</text><text x="380" y="133" text-anchor="middle" class="d-sub">protocolVersion, capabilities, clientInfo</text><line x1="610" y1="166" x2="153" y2="166" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="159" text-anchor="middle" class="d-code">result</text><text x="380" y="181" text-anchor="middle" class="d-sub">protocolVersion, capabilities, serverInfo, instructions</text><line x1="150" y1="214" x2="607" y2="214" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="207" text-anchor="middle" class="d-code">notifications/initialized</text><text x="380" y="229" text-anchor="middle" class="d-sub">a notification: no id, so no reply</text><rect x="0" y="247" width="760" height="21" class="d-band"/><text x="12" y="262" text-anchor="start" class="d-sep">DISCOVERY, ONCE PER CAPABILITY THE SERVER DECLARED</text><line x1="150" y1="296" x2="607" y2="296" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="289" text-anchor="middle" class="d-code">tools/list</text><text x="380" y="311" text-anchor="middle" class="d-sub">also resources/list, resources/templates/list, prompts/list</text><line x1="610" y1="344" x2="153" y2="344" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="337" text-anchor="middle" class="d-code">result</text><text x="380" y="359" text-anchor="middle" class="d-sub">tools[ name, description, inputSchema, annotations ], nextCursor</text><rect x="0" y="377" width="760" height="21" class="d-band"/><text x="12" y="392" text-anchor="start" class="d-sep">USE</text><line x1="150" y1="426" x2="607" y2="426" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="419" text-anchor="middle" class="d-code">tools/call</text><text x="380" y="441" text-anchor="middle" class="d-sub">name, arguments</text><line x1="610" y1="474" x2="153" y2="474" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-life-a)"/><text x="380" y="467" text-anchor="middle" class="d-code">notifications/progress</text><text x="380" y="489" text-anchor="middle" class="d-sub">optional, while the tool works</text><line x1="610" y1="522" x2="153" y2="522" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="515" text-anchor="middle" class="d-code">result</text><text x="380" y="537" text-anchor="middle" class="d-sub">content[], structuredContent, isError</text><rect x="0" y="555" width="760" height="21" class="d-band"/><text x="12" y="570" text-anchor="start" class="d-sep">AT ANY TIME</text><line x1="610" y1="604" x2="153" y2="604" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-life-a)"/><text x="380" y="597" text-anchor="middle" class="d-code">notifications/tools/list_changed</text><text x="380" y="619" text-anchor="middle" class="d-sub">the client lists again</text><line x1="610" y1="652" x2="153" y2="652" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="645" text-anchor="middle" class="d-code">elicitation/create</text><text x="380" y="667" text-anchor="middle" class="d-sub">the server asks the user a question</text><line x1="150" y1="700" x2="607" y2="700" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="693" text-anchor="middle" class="d-code">result</text><text x="380" y="715" text-anchor="middle" class="d-sub">action: accept, decline or cancel</text><line x1="150" y1="748" x2="607" y2="748" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-life-a)"/><text x="380" y="741" text-anchor="middle" class="d-code">ping</text></svg></div>
+    <figcaption><b>The order of an MCP session.</b> Solid arrows are requests and their responses. Dashed arrows are notifications, which get no reply.</figcaption>
+  </figure>
+  <h3>The handshake on the wire</h3>
+  <p>These are the real first two messages between the tester and the reference server. The client states the protocol version it speaks, what it can do, and who it is. The server answers in kind.</p>
+  <div class="pair">
+    <figure><div class="scroll code"><div class="cap-dir">CLIENT → SERVER</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">0</span>,
+  <span class="k">"method"</span>: <span class="s">"initialize"</span>,
+  <span class="k">"params"</span>: {
+    <span class="k">"protocolVersion"</span>: <span class="s">"2025-11-25"</span>,
+    <span class="k">"capabilities"</span>: {<span class="k">"elicitation"</span>: {}},
+    <span class="k">"clientInfo"</span>: {
+      <span class="k">"name"</span>: <span class="s">"mcp-master-tester"</span>,
+      <span class="k">"version"</span>: <span class="s">"1.13.0"</span>
+    }
+  }
+}</code></pre></div></figure>
+    <figure><div class="scroll code"><div class="cap-dir">SERVER → CLIENT</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">0</span>,
+  <span class="k">"result"</span>: {
+    <span class="k">"protocolVersion"</span>: <span class="s">"2025-11-25"</span>,
+    <span class="k">"capabilities"</span>: {
+      <span class="k">"tools"</span>: {<span class="k">"listChanged"</span>: <span class="n">true</span>},
+      <span class="k">"prompts"</span>: {<span class="k">"listChanged"</span>: <span class="n">true</span>},
+      <span class="k">"resources"</span>: {
+        <span class="k">"subscribe"</span>: <span class="n">true</span>,
+        <span class="k">"listChanged"</span>: <span class="n">true</span>
+      },
+      <span class="k">"logging"</span>: {},
+      <span class="k">"tasks"</span>: {
+        <span class="k">"list"</span>: {},
+        <span class="k">"cancel"</span>: {},
+        <span class="k">"requests"</span>: {
+          <span class="k">"tools"</span>: {
+            <span class="k">"call"</span>: {}
+          }
+        }
+      },
+      <span class="k">"completions"</span>: {}
+    },
+    <span class="k">"serverInfo"</span>: {
+      <span class="k">"name"</span>: <span class="s">"mcp-servers/everything"</span>,
+      <span class="k">"title"</span>: <span class="s">"Everything Reference Server"</span>,
+      <span class="k">"version"</span>: <span class="s">"2.0.0"</span>
+    },
+    <span class="k">"instructions"</span>: <span class="s">"# Everything Server – Server Instructions …"</span>
+  }
+}</code></pre></div></figure>
+  </div>
+  <h3>Capabilities are a contract</h3>
+  <p>Each side lists what it supports, and neither may use what the other didn't list. A server that doesn't declare <code>tools</code> must not be sent <code>tools/list</code>. The tester follows this: it only requests the lists the server declared, and only enables the log-level control when the server declares <code>logging</code>.</p>
+  <div class="scroll"><table>
+    <tr><th>Declared by</th><th>Capability</th><th>What it allows</th></tr>
+    <tr><td>Server</td><td><code>tools</code></td><td class="wrap"><code>tools/list</code> and <code>tools/call</code>. With <code>listChanged</code>, the server may announce that the list changed.</td></tr>
+    <tr><td>Server</td><td><code>resources</code></td><td class="wrap">Listing and reading resources. With <code>subscribe</code>, the client may ask to be told when one changes.</td></tr>
+    <tr><td>Server</td><td><code>prompts</code></td><td class="wrap"><code>prompts/list</code> and <code>prompts/get</code>.</td></tr>
+    <tr><td>Server</td><td><code>logging</code></td><td class="wrap">The client may set a log level; the server sends <code>notifications/message</code>.</td></tr>
+    <tr><td>Server</td><td><code>tasks</code></td><td class="wrap">Some calls may run as long-lived tasks that the client polls. The reference server now declares it. The tester doesn't run task-only tools.</td></tr>
+    <tr><td>Client</td><td><code>elicitation</code></td><td class="wrap">The server may ask the user for input. The tester's page declares this. Its command line declares nothing.</td></tr>
+    <tr><td>Client</td><td><code>sampling</code>, <code>roots</code></td><td class="wrap">The server may ask the client's model to write, or ask which folders it may use. The tester declares neither.</td></tr>
+  </table></div>
+  <p class="note">This is why the page shows 14 tools on the reference server and the command line shows 13. The server adds an input-asking tool only for clients that declare <code>elicitation</code>.</p>
+</section>
+
+<section id="transports">
+  <h2>Three transports</h2>
+  <p>The messages are the same everywhere. What differs is how they are carried.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-trans" viewBox="0 0 760 622" width="760" height="622" role="img" aria-label="Three transports carry the same JSON-RPC messages: stdio over a child process, Streamable HTTP over one URL, and the older HTTP plus SSE over two URLs."><defs><marker id="d-trans-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><line x1="150" y1="54" x2="150" y2="616" class="d-life"/><line x1="610" y1="54" x2="610" y2="616" class="d-life"/><rect x="66" y="8" width="168" height="46" rx="8" class="d-box d-accent"/><text x="150" y="28" text-anchor="middle" class="d-title">The tester</text><text x="150" y="44" text-anchor="middle" class="d-sub">client</text><rect x="526" y="8" width="168" height="46" rx="8" class="d-box"/><text x="610" y="36" text-anchor="middle" class="d-title">MCP server</text><rect x="0" y="69" width="760" height="21" class="d-band"/><text x="12" y="84" text-anchor="start" class="d-sep">STDIO: THE TESTER STARTS THE SERVER AS A CHILD PROCESS</text><line x1="150" y1="118" x2="607" y2="118" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="111" text-anchor="middle" class="d-code">stdin</text><text x="380" y="133" text-anchor="middle" class="d-sub">one JSON message per line</text><line x1="610" y1="166" x2="153" y2="166" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="159" text-anchor="middle" class="d-code">stdout</text><text x="380" y="181" text-anchor="middle" class="d-sub">one JSON message per line, and nothing else</text><line x1="610" y1="214" x2="153" y2="214" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-trans-a)"/><text x="380" y="207" text-anchor="middle" class="d-code">stderr</text><text x="380" y="229" text-anchor="middle" class="d-sub">free text: logs and crash output</text><rect x="0" y="247" width="760" height="21" class="d-band"/><text x="12" y="262" text-anchor="start" class="d-sep">STREAMABLE HTTP: ONE URL, SUCH AS HTTPS://HOST/MCP</text><line x1="150" y1="296" x2="607" y2="296" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="289" text-anchor="middle" class="d-code">POST /mcp</text><text x="380" y="311" text-anchor="middle" class="d-sub">one message; header Mcp-Session-Id after the handshake</text><line x1="610" y1="344" x2="153" y2="344" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="337" text-anchor="middle" class="d-code">200 application/json</text><text x="380" y="359" text-anchor="middle" class="d-sub">or text/event-stream carrying several messages</text><line x1="150" y1="392" x2="607" y2="392" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-trans-a)"/><text x="380" y="385" text-anchor="middle" class="d-code">GET /mcp</text><text x="380" y="407" text-anchor="middle" class="d-sub">optional: a stream for messages the server starts</text><rect x="0" y="425" width="760" height="21" class="d-band"/><text x="12" y="440" text-anchor="start" class="d-sep">HTTP + SSE: THE OLDER DESIGN, TWO URLS</text><line x1="150" y1="474" x2="607" y2="474" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="467" text-anchor="middle" class="d-code">GET /sse</text><text x="380" y="489" text-anchor="middle" class="d-sub">opens a stream that stays open</text><line x1="610" y1="522" x2="153" y2="522" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-trans-a)"/><text x="380" y="515" text-anchor="middle" class="d-code">event: endpoint</text><text x="380" y="537" text-anchor="middle" class="d-sub">the URL to post to; every reply then arrives on this stream</text><line x1="150" y1="570" x2="607" y2="570" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-trans-a)"/><text x="380" y="563" text-anchor="middle" class="d-code">POST &lt;that endpoint&gt;</text><text x="380" y="585" text-anchor="middle" class="d-sub">one message</text></svg></div>
+    <figcaption><b>The same JSON-RPC messages over three carriers.</b> Dashed arrows mark what is optional or informal: stderr text, the extra stream, and the legacy endpoint announcement.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>stdio</strong> is for servers that run on the same machine. The client starts the server as a child process and writes one JSON message per line to its standard input. The server may print anything to stderr, but <strong>stdout carries protocol messages only</strong>. A stray <code>console.log</code> there corrupts the stream.</li>
+    <li><strong>Streamable HTTP</strong> is for remote servers. Each message is one POST to a single URL. The server answers with plain JSON, or opens a stream when it has several messages to send back. After the handshake it issues an <code>Mcp-Session-Id</code> header that the client repeats on every request.</li>
+    <li><strong>HTTP + SSE</strong> is the earlier remote design, kept for older servers. Replies arrive on a long-lived stream, and requests go to a second URL the server announces.</li>
+  </ul>
+  <p>In the tester you pick the transport in the connection panel, or with <code>--url</code> and <code>--sse</code> on the command line. For stdio it shows the server's stderr in the protocol log, and prints the last of it when a server dies during startup, which is usually where a missing API key shows up.</p>
+</section>
+
+<section id="tools">
+  <h2>A tool and its result</h2>
+  <p>A tool is described to the client by a small JSON object. This is the reference server's <code>echo</code> tool exactly as it arrives in <code>tools/list</code>:</p>
+  <figure><div class="scroll code"><pre><code>{
+  <span class="k">"name"</span>: <span class="s">"echo"</span>,
+  <span class="k">"title"</span>: <span class="s">"Echo Tool"</span>,
+  <span class="k">"description"</span>: <span class="s">"Echoes back the input string"</span>,
+  <span class="k">"inputSchema"</span>: {
+    <span class="k">"type"</span>: <span class="s">"object"</span>,
+    <span class="k">"properties"</span>: {
+      <span class="k">"message"</span>: {
+        <span class="k">"type"</span>: <span class="s">"string"</span>,
+        <span class="k">"description"</span>: <span class="s">"Message to echo"</span>
+      }
+    },
+    <span class="k">"required"</span>: [<span class="s">"message"</span>],
+    <span class="k">"$schema"</span>: <span class="s">"http://json-schema.org/draft-07/schema#"</span>
+  },
+  <span class="k">"annotations"</span>: {
+    <span class="k">"readOnlyHint"</span>: <span class="n">true</span>,
+    <span class="k">"destructiveHint"</span>: <span class="n">false</span>,
+    <span class="k">"idempotentHint"</span>: <span class="n">true</span>,
+    <span class="k">"openWorldHint"</span>: <span class="n">false</span>
+  },
+  <span class="k">"execution"</span>: {<span class="k">"taskSupport"</span>: <span class="s">"forbidden"</span>}
+}</code></pre></div></figure>
+  <div class="scroll"><table>
+    <tr><th>Field</th><th>Purpose</th><th>What the tester does with it</th></tr>
+    <tr><td><code>name</code></td><td class="wrap">How the tool is called. Must be unique on the server.</td><td class="wrap">Lint checks uniqueness, allowed characters, naming style, and names a model could mix up.</td></tr>
+    <tr><td><code>description</code></td><td class="wrap">The only thing a model reads to decide whether to use the tool.</td><td class="wrap">Lint flags a missing, very short or very long one, and one that never says when not to use the tool.</td></tr>
+    <tr><td><code>inputSchema</code></td><td class="wrap">A JSON Schema of type <code>object</code> describing the arguments.</td><td class="wrap">The page builds the form from it. The smoke test builds arguments from it.</td></tr>
+    <tr><td><code>outputSchema</code></td><td class="wrap">Optional. Promises the shape of <code>structuredContent</code>.</td><td class="wrap">Every result is checked against it. A mismatch is reported as a failure.</td></tr>
+    <tr><td><code>annotations</code></td><td class="wrap">Hints about behaviour. Set by the server about itself, so they are claims, not guarantees.</td><td class="wrap">Shown as badges. The smoke test uses <code>readOnlyHint</code> to decide what is safe to call.</td></tr>
+    <tr><td><code>execution</code></td><td class="wrap">Whether the tool may, must or must not run as a task.</td><td class="wrap">A tool that must run as a task is reported as skipped.</td></tr>
+  </table></div>
+  <h3>The four annotation hints</h3>
+  <div class="scroll"><table>
+    <tr><th>Hint</th><th>Means</th><th>If absent, assume</th></tr>
+    <tr><td><code>readOnlyHint</code></td><td class="wrap">The tool changes nothing.</td><td class="wrap">false: it may change things</td></tr>
+    <tr><td><code>destructiveHint</code></td><td class="wrap">Its changes can destroy data. Only meaningful when not read-only.</td><td class="wrap">true</td></tr>
+    <tr><td><code>idempotentHint</code></td><td class="wrap">Calling it twice with the same arguments does nothing more than calling it once.</td><td class="wrap">false</td></tr>
+    <tr><td><code>openWorldHint</code></td><td class="wrap">It reaches outside systems, such as the web.</td><td class="wrap">true</td></tr>
+  </table></div>
+  <h3>Calling it</h3>
+  <p>A call names the tool and passes arguments. The result carries a list of content blocks: text, images, audio, links to resources, or embedded resources.</p>
+  <div class="pair">
+    <figure><div class="scroll code"><div class="cap-dir">CLIENT → SERVER</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">2</span>,
+  <span class="k">"method"</span>: <span class="s">"tools/call"</span>,
+  <span class="k">"params"</span>: {
+    <span class="k">"name"</span>: <span class="s">"get-sum"</span>,
+    <span class="k">"arguments"</span>: {<span class="k">"a"</span>: <span class="n">19</span>, <span class="k">"b"</span>: <span class="n">23</span>},
+    <span class="k">"_meta"</span>: {<span class="k">"progressToken"</span>: <span class="n">2</span>}
+  }
+}</code></pre></div></figure>
+    <figure><div class="scroll code"><div class="cap-dir">SERVER → CLIENT</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">2</span>,
+  <span class="k">"result"</span>: {
+    <span class="k">"content"</span>: [
+      {
+        <span class="k">"type"</span>: <span class="s">"text"</span>,
+        <span class="k">"text"</span>: <span class="s">"The sum of 19 and 23 is 42."</span>
+      }
+    ]
+  }
+}</code></pre></div></figure>
+  </div>
+  <p>The <code>progressToken</code> in the request is the client saying "you may send me progress updates under this number". The page always includes one, so long-running tools can report how far along they are, and each update restarts the timeout.</p>
+  <p>A tool with an <code>outputSchema</code> also returns <code>structuredContent</code>: the same answer as data, in the promised shape. Servers send the text form too, for clients that only read text:</p>
+  <figure><div class="scroll code"><pre><code>{
+  <span class="k">"content"</span>: [
+    {
+      <span class="k">"type"</span>: <span class="s">"text"</span>,
+      <span class="k">"text"</span>: <span class="s">"{\"temperature\":36,\"conditions\":\"Light rain / drizzle\",\"humidity\":82}"</span>
+    }
+  ],
+  <span class="k">"structuredContent"</span>: {
+    <span class="k">"temperature"</span>: <span class="n">36</span>,
+    <span class="k">"conditions"</span>: <span class="s">"Light rain / drizzle"</span>,
+    <span class="k">"humidity"</span>: <span class="n">82</span>
+  }
+}</code></pre></div></figure>
+</section>
+
+<section id="errors">
+  <h2>Two kinds of failure</h2>
+  <p>This distinction matters more than any other when you build a server, because the two kinds reach the model differently.</p>
+  <div class="pair">
+    <figure>
+      <div class="scroll code"><div class="cap-dir">A TOOL ERROR: A NORMAL RESULT WITH isError</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">4</span>,
+  <span class="k">"result"</span>: {
+    <span class="k">"content"</span>: [
+      {
+        <span class="k">"type"</span>: <span class="s">"text"</span>,
+        <span class="k">"text"</span>: <span class="s">"MCP error -32602: Tool nope not found"</span>
+      }
+    ],
+    <span class="k">"isError"</span>: <span class="n">true</span>
+  }
+}</code></pre></div>
+      <figcaption>The call worked; the tool is reporting a problem. The model reads the text and can try again with better arguments. Use this for anything the caller could fix.</figcaption>
+    </figure>
+    <figure>
+      <div class="scroll code"><div class="cap-dir">A PROTOCOL ERROR: NO RESULT AT ALL</div><pre><code>{
+  <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+  <span class="k">"id"</span>: <span class="n">2</span>,
+  <span class="k">"error"</span>: {
+    <span class="k">"code"</span>: <span class="n">-32603</span>,
+    <span class="k">"message"</span>: <span class="s">"MCP error -32603: TypeError: stats is undefined"</span>
+  }
+}</code></pre></div>
+      <figcaption>The request itself failed. Applications usually treat this as a broken call, and the model may never see the message. An uncaught exception in a handler ends up here.</figcaption>
+    </figure>
+  </div>
+  <div class="scroll"><table>
+    <tr><th>Code</th><th>Name</th><th>Typical cause</th></tr>
+    <tr><td><code>-32700</code></td><td>Parse error</td><td class="wrap">The message wasn't valid JSON. On stdio, often a log line printed to stdout.</td></tr>
+    <tr><td><code>-32600</code></td><td>Invalid request</td><td class="wrap">Valid JSON, but not a valid JSON-RPC message.</td></tr>
+    <tr><td><code>-32601</code></td><td>Method not found</td><td class="wrap">The server doesn't implement that method.</td></tr>
+    <tr><td><code>-32602</code></td><td>Invalid params</td><td class="wrap">Wrong or missing arguments, or an unknown tool name.</td></tr>
+    <tr><td><code>-32603</code></td><td>Internal error</td><td class="wrap">The handler threw.</td></tr>
+    <tr><td><code>-32000</code></td><td>Connection closed</td><td class="wrap">Raised by the client library when the server goes away mid-request.</td></tr>
+    <tr><td><code>-32001</code></td><td>Request timed out</td><td class="wrap">Raised by the client library when no answer came in time.</td></tr>
+  </table></div>
+  <p>The tester shows the two kinds with different badges, and the smoke test judges them differently: an error result for a made-up argument is only a warning, while a thrown exception is always a failure.</p>
+</section>
+
+<section id="call">
+  <p class="part">Inside the tester</p>
+  <h2>One tool call, end to end</h2>
+  <p>When you press <strong>Run tool</strong>, two things happen in parallel. The call itself goes out and comes back as an ordinary HTTP request and reply. Meanwhile a second channel streams a copy of every protocol message to the log.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-call" viewBox="0 0 760 522" width="760" height="522" role="img" aria-label="One tool call: the page posts to the backend, the backend sends tools/call to the server and returns the result, while a separate event stream copies every frame to the protocol log."><defs><marker id="d-call-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><line x1="100" y1="54" x2="100" y2="516" class="d-life"/><line x1="380" y1="54" x2="380" y2="516" class="d-life"/><line x1="660" y1="54" x2="660" y2="516" class="d-life"/><rect x="16" y="8" width="168" height="46" rx="8" class="d-box"/><text x="100" y="28" text-anchor="middle" class="d-title">Browser</text><text x="100" y="44" text-anchor="middle" class="d-sub">app.js</text><rect x="296" y="8" width="168" height="46" rx="8" class="d-box d-accent"/><text x="380" y="28" text-anchor="middle" class="d-title">Backend</text><text x="380" y="44" text-anchor="middle" class="d-sub">server.js + SDK Client</text><rect x="576" y="8" width="168" height="46" rx="8" class="d-box"/><text x="660" y="36" text-anchor="middle" class="d-title">MCP server</text><line x1="100" y1="84" x2="377" y2="84" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-call-a)"/><text x="240" y="77" text-anchor="middle" class="d-code">POST /api/sessions/:id/tools/call</text><text x="240" y="99" text-anchor="middle" class="d-sub">{ name, arguments, timeout }</text><rect x="320" y="116" width="120" height="24" rx="12" class="d-note"/><text x="380" y="132" text-anchor="middle" class="d-sub">start the timer</text><line x1="380" y1="172" x2="657" y2="172" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-call-a)"/><text x="520" y="165" text-anchor="middle" class="d-code">tools/call  id 2</text><line x1="380" y1="210" x2="103" y2="210" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-call-a)"/><text x="240" y="203" text-anchor="middle" class="d-code">event: rpc out</text><line x1="660" y1="248" x2="383" y2="248" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-call-a)"/><text x="520" y="241" text-anchor="middle" class="d-code">notifications/progress</text><line x1="380" y1="286" x2="103" y2="286" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-call-a)"/><text x="240" y="279" text-anchor="middle" class="d-code">event: progress</text><line x1="660" y1="324" x2="383" y2="324" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-call-a)"/><text x="520" y="317" text-anchor="middle" class="d-code">result  id 2</text><line x1="380" y1="362" x2="103" y2="362" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-call-a)"/><text x="240" y="355" text-anchor="middle" class="d-code">event: rpc in</text><rect x="228" y="384" width="303" height="24" rx="12" class="d-note"/><text x="380" y="400" text-anchor="middle" class="d-sub">check structuredContent against outputSchema</text><line x1="380" y1="440" x2="103" y2="440" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-call-a)"/><text x="240" y="433" text-anchor="middle" class="d-code">200  { ok, ms, result }</text><rect x="8" y="462" width="291" height="24" rx="12" class="d-note"/><text x="153" y="478" text-anchor="middle" class="d-sub">draw the result; the log shows both frames</text></svg></div>
+    <figcaption><b>The path of one call.</b> Solid arrows are the call and its answer. Dashed arrows are the event stream that feeds the protocol log, and the server's optional progress updates.</figcaption>
+  </figure>
+  <p>The page never speaks MCP. It posts a small JSON body to the backend and gets back an envelope:</p>
+  <figure><div class="scroll code"><pre><code>{
+  <span class="k">"ok"</span>: <span class="n">true</span>,
+  <span class="k">"ms"</span>: <span class="n">2</span>,
+  <span class="k">"result"</span>: {
+    <span class="k">"content"</span>: [
+      {
+        <span class="k">"type"</span>: <span class="s">"text"</span>,
+        <span class="k">"text"</span>: <span class="s">"The sum of 19 and 23 is 42."</span>
+      }
+    ]
+  }
+}</code></pre></div></figure>
+  <ul>
+    <li><code>ms</code> is measured in the backend, around the call to the MCP client, so it is the server's response time without browser overhead.</li>
+    <li>A protocol error becomes <code>{ ok: false, error, code, data }</code> with an HTTP error status. An authentication failure also sets <code>authRequired</code>, which makes the page ask for a token.</li>
+    <li>The output-schema check uses the validator the MCP client library compiles for each tool after <code>tools/list</code>. The library on its own throws away a result that doesn't fit, so the backend sends the call itself, runs the same check, and returns the result with an <code>outputSchemaError</code> beside it. The page shows the result with the exact field that broke the promise above it.</li>
+  </ul>
+</section>
+
+<section id="backend">
+  <h2>The backend</h2>
+  <p><code>server.js</code> is one file of about 320 lines. It holds a map of sessions. Each <strong>session</strong> owns one MCP client, one transport, and one list of events.</p>
+  <h3>The tap</h3>
+  <p>To show every message, the backend wraps the transport before the client starts using it. Outgoing messages are copied as they are sent. Incoming ones are copied by replacing the transport's message handler with one that records first and then passes the message on:</p>
+  <figure><div class="scroll code"><pre><code>tap(transport) {
+  const send = transport.send.bind(transport);
+  transport.send = (msg, opts) =&gt; {
+    this.emit({ type: 'rpc', dir: 'out', msg });   // copy, then send
+    return send(msg, opts);
+  };
+  let handler;
+  Object.defineProperty(transport, 'onmessage', {
+    get: () =&gt; handler,
+    set: (fn) =&gt; {
+      handler = fn &amp;&amp; ((msg, extra) =&gt; {
+        this.emit({ type: 'rpc', dir: 'in', msg }); // copy, then deliver
+        fn(msg, extra);
+      });
+    },
+  });
+}</code></pre></div>
+  <figcaption>Because the copy is taken at the transport, the log shows what was actually on the wire, including messages the client library sends by itself, such as the handshake and cancellations.</figcaption></figure>
+  <h3>The event stream</h3>
+  <p>Each session keeps its last 2,000 events. The page opens <code>GET /api/sessions/:id/events</code>, receives the backlog, and then gets new events as they happen. One event looks like this:</p>
+  <figure><div class="scroll code"><pre><code>{
+  <span class="k">"ts"</span>: <span class="n">1796265600000</span>,
+  <span class="k">"type"</span>: <span class="s">"rpc"</span>,
+  <span class="k">"dir"</span>: <span class="s">"out"</span>,
+  <span class="k">"msg"</span>: {
+    <span class="k">"jsonrpc"</span>: <span class="s">"2.0"</span>,
+    <span class="k">"id"</span>: <span class="n">2</span>,
+    <span class="k">"method"</span>: <span class="s">"tools/call"</span>,
+    <span class="k">"params"</span>: {<span class="k">"name"</span>: <span class="s">"get-sum"</span>, <span class="k">"arguments"</span>: {<span class="k">"a"</span>: <span class="n">19</span>, <span class="k">"b"</span>: <span class="n">23</span>}}
+  }
+}</code></pre></div></figure>
+  <div class="scroll"><table>
+    <tr><th>Event type</th><th>Source</th><th>What the page does</th></tr>
+    <tr><td><code>rpc</code></td><td class="wrap">The tap, for every message in either direction</td><td class="wrap">Adds a log row. Pairs a response with its request by <code>id</code> to show the time between them.</td></tr>
+    <tr><td><code>stderr</code></td><td class="wrap">A stdio server's standard error</td><td class="wrap">Adds a log row.</td></tr>
+    <tr><td><code>log</code></td><td class="wrap"><code>notifications/message</code> from the server</td><td class="wrap">Adds a log row with its level.</td></tr>
+    <tr><td><code>progress</code></td><td class="wrap"><code>notifications/progress</code></td><td class="wrap">Updates the Run button: "Running… 3/5".</td></tr>
+    <tr><td><code>list_changed</code></td><td class="wrap">The server announced a changed list</td><td class="wrap">Fetches that list again and re-runs lint.</td></tr>
+    <tr><td><code>elicit</code></td><td class="wrap">The server asked the user something</td><td class="wrap">Shows a form. See below.</td></tr>
+    <tr><td><code>closed</code></td><td class="wrap">The connection ended</td><td class="wrap">Marks the session disconnected and keeps the results on screen.</td></tr>
+  </table></div>
+  <h3>When the server asks the questions</h3>
+  <p>Elicitation is a request from server to client, in the middle of a tool call. A request needs a response, but the answer has to come from a person in a browser. The backend bridges the gap by holding the request open:</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-elicit" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="Elicitation runs the other way: the server sends a request, the backend parks it, the page shows a form, and the answer travels back as the response."><defs><marker id="d-elicit-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><line x1="100" y1="54" x2="100" y2="394" class="d-life"/><line x1="380" y1="54" x2="380" y2="394" class="d-life"/><line x1="660" y1="54" x2="660" y2="394" class="d-life"/><rect x="16" y="8" width="168" height="46" rx="8" class="d-box"/><text x="100" y="28" text-anchor="middle" class="d-title">Browser</text><text x="100" y="44" text-anchor="middle" class="d-sub">app.js</text><rect x="296" y="8" width="168" height="46" rx="8" class="d-box d-accent"/><text x="380" y="28" text-anchor="middle" class="d-title">Backend</text><text x="380" y="44" text-anchor="middle" class="d-sub">server.js</text><rect x="576" y="8" width="168" height="46" rx="8" class="d-box"/><text x="660" y="36" text-anchor="middle" class="d-title">MCP server</text><line x1="660" y1="84" x2="383" y2="84" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-elicit-a)"/><text x="520" y="77" text-anchor="middle" class="d-code">elicitation/create  id 7</text><text x="520" y="99" text-anchor="middle" class="d-sub">message, requestedSchema</text><rect x="247" y="116" width="265" height="24" rx="12" class="d-note"/><text x="380" y="132" text-anchor="middle" class="d-sub">keep an unresolved promise under reqId</text><line x1="380" y1="172" x2="103" y2="172" stroke="currentColor" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#d-elicit-a)"/><text x="240" y="165" text-anchor="middle" class="d-code">event: elicit</text><text x="240" y="187" text-anchor="middle" class="d-sub">{ reqId, params }</text><rect x="8" y="204" width="265" height="24" rx="12" class="d-note"/><text x="141" y="220" text-anchor="middle" class="d-sub">show a form built from requestedSchema</text><line x1="100" y1="260" x2="377" y2="260" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-elicit-a)"/><text x="240" y="253" text-anchor="middle" class="d-code">POST …/elicit/:reqId</text><text x="240" y="275" text-anchor="middle" class="d-sub">{ action: &quot;accept&quot;, content }</text><rect x="307" y="292" width="146" height="24" rx="12" class="d-note"/><text x="380" y="308" text-anchor="middle" class="d-sub">resolve the promise</text><line x1="380" y1="348" x2="657" y2="348" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-elicit-a)"/><text x="520" y="341" text-anchor="middle" class="d-code">result  id 7</text><text x="520" y="363" text-anchor="middle" class="d-sub">{ action: &quot;accept&quot;, content }</text></svg></div>
+    <figcaption><b>A server-to-user question.</b> The backend parks the request as an unresolved promise, hands the question to the page over the event stream, and resolves the promise when the page posts the answer. During a smoke test it answers "decline" by itself, so the run doesn't wait for anyone.</figcaption>
+  </figure>
+  <h3>The REST API</h3>
+  <div class="scroll"><table>
+    <tr><th>Call</th><th>Does</th></tr>
+    <tr><td><code>POST /api/sessions</code></td><td class="wrap">Builds the transport, connects, runs the handshake. Returns the session id, server info and capabilities.</td></tr>
+    <tr><td><code>DELETE /api/sessions/:id</code></td><td class="wrap">Closes the client, which also stops a stdio server process.</td></tr>
+    <tr><td><code>GET /api/sessions/:id/events</code></td><td class="wrap">The event stream.</td></tr>
+    <tr><td><code>POST …/tools/list</code> <code>…/tools/call</code></td><td class="wrap">The <code>tools/*</code> methods. Lists accept a <code>cursor</code> for paging.</td></tr>
+    <tr><td><code>POST …/resources/list</code> <code>…/templates</code> <code>…/read</code></td><td class="wrap">The <code>resources/*</code> methods.</td></tr>
+    <tr><td><code>POST …/prompts/list</code> <code>…/prompts/get</code></td><td class="wrap">The <code>prompts/*</code> methods.</td></tr>
+    <tr><td><code>POST …/logging/level</code> <code>…/ping</code></td><td class="wrap"><code>logging/setLevel</code> and <code>ping</code>.</td></tr>
+    <tr><td><code>POST …/elicit/:reqId</code></td><td class="wrap">The user's answer to an elicitation.</td></tr>
+  </table></div>
+  <p>Nothing is written to disk. Sessions live in memory, and closing or reloading the tab sends a <code>DELETE</code> so a stdio server isn't left running.</p>
+</section>
+
+<section id="page">
+  <h2>The page</h2>
+  <p>The page is plain JavaScript modules with no framework and no build step. It keeps one state object and redraws the affected part when something changes.</p>
+  <h3>From schema to form</h3>
+  <p><code>forms.js</code> turns each property of a tool's <code>inputSchema</code> into a control, and turns the filled form back into typed arguments. It refuses to send anything while a field is invalid.</p>
+  <div class="scroll"><table>
+    <tr><th>In the schema</th><th>Control</th><th>Sent as</th></tr>
+    <tr><td class="wrap"><code>enum</code>, or <code>oneOf</code> of constants</td><td>Dropdown</td><td class="wrap">The chosen value, with its original type</td></tr>
+    <tr><td class="wrap">an array of enum values</td><td>Multi-select</td><td>Array</td></tr>
+    <tr><td><code>boolean</code></td><td class="wrap">Dropdown: unset, true, false</td><td class="wrap">Boolean, or left out</td></tr>
+    <tr><td class="wrap"><code>integer</code>, <code>number</code></td><td class="wrap">Number input with <code>minimum</code> and <code>maximum</code></td><td>Number</td></tr>
+    <tr><td><code>string</code></td><td class="wrap">Text input. A password field when the name looks secret; a text area when it looks long.</td><td>String</td></tr>
+    <tr><td class="wrap">objects, arrays, unions</td><td class="wrap">A JSON text area</td><td class="wrap">Parsed JSON</td></tr>
+  </table></div>
+  <p>Empty optional fields are left out of the call, not sent as empty strings, so the server applies its own defaults. An <strong>Edit as JSON</strong> switch replaces the form with the raw arguments for anything the form can't express.</p>
+  <h3>Everything from the server is untrusted</h3>
+  <p>Names, descriptions, schemas, results and log lines all come from the server and are all written into the page. Every one passes through an escaping function first, and schema numbers become attributes only if they really are numbers. A Content-Security-Policy stands behind that: even if an escape were missed, injected script would not run. The <a href="#security">security section</a> has the full list.</p>
+  <h3>Secrets and profiles</h3>
+  <p>A saved profile stores the command or URL and the <em>names</em> of environment variables and headers. Values marked secret are never stored; the page asks for them when you load the profile. A field is treated as secret automatically when its name contains words like <code>key</code>, <code>token</code> or <code>password</code>.</p>
+  <p><strong>Import</strong> reads the config file a client already has (Claude Desktop, Cursor, Windsurf, Cline and VS Code each keep a list of servers) and turns every entry into a profile by the same rule: a value whose name looks secret, or that is a placeholder such as <code>${input:token}</code>, keeps its name and loses its value. <code>config-import.js</code> does the parsing as pure functions.</p>
+  <p>The Lint tab's <strong>Copy as Markdown</strong> button puts the findings in a table for an issue or a pull request, with the server's name and the size of its tool list at the top.</p>
+</section>
+
+<section id="lint">
+  <h2>Lint</h2>
+  <p>Lint answers one question: <strong>are these tool definitions good enough for a model to use correctly?</strong> It never calls a tool. It is a pure function, <code>lintTools(tools)</code>, that takes the array from <code>tools/list</code> and returns findings, each with a severity, a tool name and a message. The same function runs in the page, on the command line and in the tests.</p>
+  <div class="scroll"><table>
+    <tr><th>Group</th><th>Severity</th><th>Examples</th></tr>
+    <tr><td>Spec</td><td><span class="tag err">error</span></td><td class="wrap">Duplicate tool name. <code>inputSchema</code> or <code>outputSchema</code> not of type object. A required field that isn't defined.</td></tr>
+    <tr><td>Confusable tools</td><td><span class="tag warn">warn</span></td><td class="wrap"><code>get_user</code> next to <code>getUsers</code>. Two descriptions that say nearly the same thing.</td></tr>
+    <tr><td>Descriptions</td><td><span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">Missing, very short, or so long it eats context. Never says when not to use the tool. Padded with indentation from the source code, which is sent on every request too.</td></tr>
+    <tr><td>Parameters</td><td><span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">No type or description. A string that lists fixed values and should be an enum. A string named like a number, boolean, date or URL. No example. The same long description pasted into three or more tools.</td></tr>
+    <tr><td>Naming</td><td><span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">A tool that breaks the server's own naming style. Names that aren't snake_case.</td></tr>
+    <tr><td>Annotations</td><td><span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">None at all. Marked read-only but named like a write (<code>cancel_booking</code>), or marked read-only and destructive at once.</td></tr>
+    <tr><td>Size</td><td><span class="tag err">error</span> <span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">A list or search tool with no limit parameter. All definitions together larger than about 10,000 tokens, or over the <a href="#budget">budget</a> you set, which is an error.</td></tr>
+    <tr><td>Freshness</td><td><span class="tag err">error</span> <span class="tag warn">warn</span> <span class="tag info">info</span></td><td class="wrap">A tool you list as <a href="#freshness">time-sensitive</a> whose output schema can't say how old its data is.</td></tr>
+    <tr><td>From real calls</td><td><span class="tag warn">warn</span></td><td class="wrap">A result over about 10,000 tokens. An error result whose message gives the model nothing to act on. Found only in the page, after you run a tool.</td></tr>
+  </table></div>
+  <p>Several rules compare tools with each other, which is why lint works on the whole list. Name similarity, for example, splits every name into words, drops filler such as "get" and "by", strips plurals, and compares the remaining sets.</p>
+</section>
+
+<section id="smoke">
+  <h2>Smoke test</h2>
+  <p>The smoke test answers a different question: <strong>do the tools actually respond?</strong> It calls each one once. The logic is four pure functions in <code>smoke.js</code>: decide what runs, build arguments, call, judge.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-smoke" viewBox="0 0 760 556" width="760" height="556" role="img" aria-label="How the smoke test decides what to do with each tool: skip what you excluded, run what you named, hold back anything not clearly read-only, and judge every answer as pass, warn or fail."><defs><marker id="d-smoke-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><text x="205" y="18" text-anchor="middle" class="d-sub">for each tool in tools/list</text><path d="M205,26 L205,43" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><rect x="40" y="46" width="330" height="40" rx="20" class="d-box"/><text x="205" y="71" text-anchor="middle" class="d-t">Left out with --skip, or not in the --tool list?</text><path d="M370,66 L467,66" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="418" y="59" text-anchor="middle" class="d-sub">yes</text><rect x="470" y="42" width="270" height="48" rx="8" class="d-box"/><text x="605" y="63" text-anchor="middle" class="d-title">skip</text><text x="605" y="80" text-anchor="middle" class="d-sub">your choice: not counted as untested</text><path d="M205,86 L205,125" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="218" y="111" text-anchor="start" class="d-sub">no</text><rect x="40" y="128" width="330" height="40" rx="20" class="d-box"/><text x="205" y="153" text-anchor="middle" class="d-t">Named with --tool, or is --all set?</text><path d="M40,148 L16,148 L16,412 L37,412" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="28" y="141" text-anchor="middle" class="d-sub">yes</text><path d="M205,168 L205,207" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="218" y="193" text-anchor="start" class="d-sub">no</text><rect x="40" y="210" width="330" height="40" rx="20" class="d-box"/><text x="205" y="235" text-anchor="middle" class="d-t">Marked readOnlyHint: true?</text><path d="M370,230 L467,230" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="418" y="223" text-anchor="middle" class="d-sub">no</text><rect x="470" y="206" width="270" height="48" rx="8" class="d-box d-warnbox"/><text x="605" y="227" text-anchor="middle" class="d-title">held back</text><text x="605" y="244" text-anchor="middle" class="d-sub">not marked read-only</text><path d="M205,250 L205,289" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="218" y="275" text-anchor="start" class="d-sub">yes</text><rect x="40" y="292" width="330" height="40" rx="20" class="d-box"/><text x="205" y="317" text-anchor="middle" class="d-t">Named like a write, or destructive too?</text><path d="M370,312 L467,312" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="418" y="305" text-anchor="middle" class="d-sub">yes</text><rect x="470" y="288" width="270" height="48" rx="8" class="d-box d-warnbox"/><text x="605" y="309" text-anchor="middle" class="d-title">held back</text><text x="605" y="326" text-anchor="middle" class="d-sub">the label is contradicted</text><path d="M205,332 L205,389" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="218" y="366" text-anchor="start" class="d-sub">no</text><rect x="40" y="392" width="330" height="40" rx="8" class="d-box d-accent"/><text x="205" y="417" text-anchor="middle" class="d-title">run it: build arguments, send tools/call</text><path d="M205,432 L205,471" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><rect x="40" y="474" width="330" height="40" rx="8" class="d-box"/><text x="205" y="499" text-anchor="middle" class="d-title">judge the answer</text><rect x="470" y="478" width="84" height="32" rx="16" class="d-box d-okbox"/><text x="512" y="499" text-anchor="middle" class="d-title">pass</text><rect x="562" y="478" width="84" height="32" rx="16" class="d-box d-warnbox"/><text x="604" y="499" text-anchor="middle" class="d-title">warn</text><rect x="654" y="478" width="84" height="32" rx="16" class="d-box d-errbox"/><text x="696" y="499" text-anchor="middle" class="d-title">fail</text><path d="M370,494 L467,494" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-smoke-a)"/><text x="605" y="536" text-anchor="middle" class="d-sub">held-back tools are reported as untested</text></svg></div>
+    <figcaption><b>What happens to each tool.</b> Amber boxes are tools held back because they may change data. They are never called unless you name them or pass <code>--all</code>, and the run reports them as untested.</figcaption>
+  </figure>
+  <h3>Where the arguments come from</h3>
+  <p>The test sends a value for each <em>required</em> parameter and nothing else. For each one it takes the first of these that exists:</p>
+  <ol>
+    <li>Arguments you supplied: a file passed with <code>--args</code>, or in the page, the arguments you last ran that tool with.</li>
+    <li>The schema's own <code>default</code>, first <code>examples</code> entry, <code>const</code>, or first <code>enum</code> value. A boolean is sent as <code>false</code>.</li>
+    <li>A made-up placeholder: <code>"test"</code>, the number <code>1</code> moved inside any <code>minimum</code> and <code>maximum</code>, or a value fitting the <code>format</code> such as <code>https://example.com</code>.</li>
+  </ol>
+  <p>The test remembers which of the three it used, because that changes the verdict.</p>
+  <h3>How an answer is judged</h3>
+  <div class="scroll"><table>
+    <tr><th>What came back</th><th>Arguments were made up</th><th>Arguments came from you or the schema</th></tr>
+    <tr><td class="wrap">A normal result</td><td><span class="tag ok">pass</span></td><td><span class="tag ok">pass</span></td></tr>
+    <tr><td class="wrap">A result over about 10,000 tokens</td><td><span class="tag warn">warn</span></td><td><span class="tag warn">warn</span></td></tr>
+    <tr><td class="wrap">An error result (<code>isError</code>)</td><td><span class="tag warn">warn</span></td><td><span class="tag err">fail</span></td></tr>
+    <tr><td class="wrap">Protocol error <code>-32602</code>, invalid params</td><td><span class="tag warn">warn</span></td><td><span class="tag err">fail</span></td></tr>
+    <tr><td class="wrap">Any other protocol error</td><td><span class="tag err">fail</span></td><td><span class="tag err">fail</span></td></tr>
+    <tr><td class="wrap">A result that breaks the <code>outputSchema</code></td><td><span class="tag err">fail</span></td><td><span class="tag err">fail</span></td></tr>
+    <tr><td class="wrap">No answer before the timeout</td><td><span class="tag err">fail</span></td><td><span class="tag err">fail</span></td></tr>
+    <tr><td class="wrap">The connection closed</td><td><span class="tag err">fail</span></td><td><span class="tag err">fail</span></td></tr>
+  </table></div>
+  <p>The middle rows are the judgement call. A server is right to reject a placeholder like <code>"test"</code> as a user id, so that only earns a warning. Rejecting its own default, or arguments you wrote, is a real failure.</p>
+  <p>Tools run one at a time, in list order. If a tool takes the server down, the remaining tools are marked "not run" with the name of the tool that did it. A run that called nothing at all fails, because it proved nothing.</p>
+  <p class="note"><strong>How far to trust it.</strong> <code>readOnlyHint</code> is the server describing itself. The name check catches careless labels, but nothing can see a <code>get_quote</code> that also fires a webhook. Against a server that holds real data, name the tools yourself with <code>--tool</code>.</p>
+</section>
+
+<section id="cli">
+  <h2>Command line</h2>
+  <p><code>cli.js</code> is the package's entry point. With no arguments it starts the backend and prints the page's address. With a command, it connects to a server directly, prints a report and exits. The commands don't use the backend or the browser at all.</p>
+  <div class="scroll"><table>
+    <tr><th>Command</th><th>Does</th></tr>
+    <tr><td><code>npx mcp-master-tester</code></td><td class="wrap">Starts the page at <code>http://127.0.0.1:6280</code>. Set <code>PORT</code> to change it.</td></tr>
+    <tr><td><code>… lint -- node server.js</code></td><td class="wrap">Connects, lists the tools, runs the lint rules and measures the list.</td></tr>
+    <tr><td><code>… smoke -- node server.js</code></td><td class="wrap">Connects, lists the tools, calls the read-only ones.</td></tr>
+    <tr><td><code>… snapshot -- node server.js</code></td><td class="wrap">Saves the tool list to a lockfile to commit.</td></tr>
+    <tr><td><code>… diff -- node server.js</code></td><td class="wrap">Compares the tool list with the lockfile and grades each change.</td></tr>
+    <tr><td><code>… eval -- node server.js</code></td><td class="wrap">Asks a model which tool it would call for each request in a cases file.</td></tr>
+    <tr><td><code>… registry server.json</code></td><td class="wrap">Checks a registry entry and the command it gives clients. Needs no server, unless you add <code>--start</code>.</td></tr>
+    <tr><td><code>… lint --url https://host/mcp</code></td><td class="wrap">Any command over Streamable HTTP. Add <code>--sse</code> for the older transport and <code>--header</code> for a token.</td></tr>
+  </table></div>
+  <p>Every command is built for CI. Output is text, JSON, or GitHub Actions annotations. The exit code carries the verdict:</p>
+  <div class="scroll"><table>
+    <tr><th>Exit code</th><th>Meaning</th></tr>
+    <tr><td><code>0</code></td><td class="wrap">Passed.</td></tr>
+    <tr><td><code>1</code></td><td class="wrap">Findings, failures or changes at or above the <code>--fail-on</code> level.</td></tr>
+    <tr><td><code>2</code></td><td class="wrap">The options were wrong, or the server couldn't be started or reached. Its stderr is printed.</td></tr>
+  </table></div>
+  <p>A misspelt tool name in <code>--tool</code>, <code>--skip</code>, <code>--time-sensitive</code>, the arguments file or the eval cases is an error, not a warning. Otherwise a renamed tool would quietly drop out of the check and the run would still pass.</p>
+</section>
+
+<section id="budget">
+  <p class="part">Guarding a server in CI</p>
+  <h2>Token budget</h2>
+  <p>Unless a client loads tools on demand, every tool definition is sent to the model with every request. Lint measures that cost the way it reaches the model: each tool as compact JSON, the whole list counted as one text. The same function, <code>toolListSize</code>, then counts the descriptions, input schemas and output schemas on their own, so you can see where the size comes from. Whatever is left (names, titles, annotations, punctuation) is "other".</p>
+  <p>By default the count is an estimate, characters divided by four, marked with a "~". With <code>--tokenizer o200k</code> it is counted with OpenAI's o200k tokenizer, which comes from the optional <code>gpt-tokenizer</code> package and loads only when asked for. Across the survey's servers, the estimate ran about 13% high. Claude's tokenizer isn't published, so neither count is exact for every model. Use them to compare servers, and to notice growth.</p>
+  <figure><div class="scroll code"><pre><code>$ mcp-master-tester lint --tokenizer o200k --max-tokens 3000 -- node everything.js stdio
+mcp-master-tester lint · mcp-servers/everything v2.0.0 · 13 tools · stdio
+
+Tool list: 1,708 o200k tokens, budget 3,000 (descriptions 216, input schemas 708, output schemas 74, other 710)
+Largest: gzip-file-as-resource 248, get-structured-content 193, simulate-research-query 174, get-annotated-message 147, trigger-long-running-operation 129
+Parameters: 1 of 16 have no description
+
+<span class="t-ok">✔ passed:</span> 0 errors, 0 warnings, 28 info (add --show-info to list the info findings). Failing on: error.</code></pre></div>
+  <figcaption><b>The reference server, measured.</b> Without a budget, lint warns once the list passes about 10,000 tokens. With <code>--max-tokens</code>, going over is an error, so the build fails and a new tool becomes a decision someone makes. <code>--max-tool-tokens</code> does the same for any single tool.</figcaption></figure>
+</section>
+
+<section id="diff">
+  <h2>Lockfile diff</h2>
+  <p>A server can change its tools without anyone noticing: a parameter renamed, a description rewritten, a tool removed. Clients and agents built against the old list then fail, or quietly behave differently. <code>snapshot</code> writes the tool list to <code>mcp-tools.lock.json</code>, and <code>diff</code> compares the live list with it in CI.</p>
+  <p>The lockfile is built to change only when the tools do. Tools are sorted by name, every object's keys are sorted, and only <code>title</code>, <code>description</code>, the two schemas and <code>annotations</code> are kept. There's no date and no server version in it, so a pull request shows a lockfile change only when a tool changed.</p>
+  <div class="scroll"><table>
+    <tr><th>Grade</th><th>Means</th><th>Examples</th></tr>
+    <tr><td><span class="tag err">breaking</span></td><td class="wrap">Existing callers or clients can fail.</td><td class="wrap">A tool or parameter removed. A new required parameter. A narrower type. An enum value removed. An output field that may now be missing.</td></tr>
+    <tr><td><span class="tag warn">warn</span></td><td class="wrap">Worth a look.</td><td class="wrap">A changed description: models read it on every request, and a rewritten description is how a tool can be quietly repurposed. Changed annotations or defaults. A schema change the diff can't classify.</td></tr>
+    <tr><td><span class="tag info">info</span></td><td class="wrap">Additive.</td><td class="wrap">A new tool. A new optional parameter. A wider type.</td></tr>
+  </table></div>
+  <p>Input and output schemas are compared in opposite directions. A narrower input type breaks callers who send the old values. For output, the risk is the other way: a field that used to be required and may now be missing breaks code that reads it.</p>
+  <figure><div class="scroll code"><pre><code>$ mcp-master-tester diff -- node smoke-server.js
+mcp-master-tester diff · smoke-fixture v0.0.1 · 4 tools · stdio
+
+Compared with mcp-tools.lock.json (4 tools).
+
+  <span class="t-err">breaking</span>  find_user  parameter "include_deleted": removed, so calls that send it may be rejected
+  <span class="t-warn">warn</span>      find_user  description changed (33 → 24 characters): models read it on every request, so check the new text
+
+<span class="t-err">✖ failed:</span> 1 breaking, 1 warning, 0 info. Failing on: breaking.
+If these changes are intended, update the lockfile with "mcp-master-tester snapshot" and commit it.</code></pre></div>
+  <figcaption><b>A release that dropped a parameter.</b> The lockfile was edited to play the previous version, which had an optional <code>include_deleted</code> parameter and a longer description. When a change is intended, running <code>snapshot</code> again and committing the lockfile records the decision in the pull request.</figcaption></figure>
+</section>
+
+<section id="evals">
+  <h2>Tool-selection evals</h2>
+  <p>Lint checks how tools are written. <code>eval</code> checks whether a model actually picks the right one. A cases file lists requests a user might make and the tool each should lead to, or <code>null</code> when no tool fits.</p>
+  <figure>
+    <div class="scroll diagram"><svg id="d-eval" viewBox="0 0 760 374" width="760" height="374" role="img" aria-label="An eval case: the tool list comes from the server once; each case sends the request and that list to the model, and the tool it chooses is graded, never called."><defs><marker id="d-eval-a" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,4.5 L0,9 z" class="d-head"/></marker></defs><line x1="100" y1="54" x2="100" y2="368" class="d-life"/><line x1="380" y1="54" x2="380" y2="368" class="d-life"/><line x1="660" y1="54" x2="660" y2="368" class="d-life"/><rect x="16" y="8" width="168" height="46" rx="8" class="d-box d-accent"/><text x="100" y="28" text-anchor="middle" class="d-title">Command line</text><text x="100" y="44" text-anchor="middle" class="d-sub">eval</text><rect x="296" y="8" width="168" height="46" rx="8" class="d-box"/><text x="380" y="36" text-anchor="middle" class="d-title">MCP server</text><rect x="576" y="8" width="168" height="46" rx="8" class="d-box"/><text x="660" y="28" text-anchor="middle" class="d-title">Model API</text><text x="660" y="44" text-anchor="middle" class="d-sub">Claude or OpenAI-compatible</text><line x1="100" y1="84" x2="377" y2="84" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-eval-a)"/><text x="240" y="77" text-anchor="middle" class="d-code">initialize, tools/list</text><line x1="380" y1="122" x2="103" y2="122" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-eval-a)"/><text x="240" y="115" text-anchor="middle" class="d-code">tools[ name, description, inputSchema ]</text><rect x="0" y="145" width="760" height="21" class="d-band"/><text x="12" y="160" text-anchor="start" class="d-sep">FOR EACH CASE, ON EACH MODEL</text><line x1="100" y1="194" x2="657" y2="194" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-eval-a)"/><text x="380" y="187" text-anchor="middle" class="d-code">the request, the tool list, a neutral system prompt</text><text x="380" y="209" text-anchor="middle" class="d-sub">the model may call one tool, or answer in text</text><line x1="660" y1="242" x2="103" y2="242" stroke="currentColor" stroke-width="1.4" marker-end="url(#d-eval-a)"/><text x="380" y="235" text-anchor="middle" class="d-code">tool_use  get_weather { city: &quot;Pune&quot; }</text><text x="380" y="257" text-anchor="middle" class="d-sub">or a text answer</text><rect x="8" y="274" width="253" height="24" rx="12" class="d-note"/><text x="134" y="290" text-anchor="middle" class="d-sub">grade: expected tool? expected args?</text><rect x="8" y="314" width="354" height="24" rx="12" class="d-note"/><text x="185" y="330" text-anchor="middle" class="d-sub">tools/call is never sent: nothing runs on the server</text></svg></div>
+    <figcaption><b>One case.</b> The tool list comes from the real server, once. Each case is one request to the model with that list. The model's choice is graded and never carried out: <code>tools/call</code> is never sent.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>What the model sees:</strong> the server's real tool list, a one-line neutral system prompt ("When one of the tools fits the request, call it. When none fits, answer without calling a tool."), and the request. The prompt is kept short so the result reflects the tool list, not the prompt.</li>
+    <li><strong>One choice per case:</strong> the model may call a tool or answer in text, but only one tool at a time, so there is one choice to grade.</li>
+    <li><strong>Grading:</strong> a case passes when the model calls the expected tool, or one of a list of acceptable tools, or calls nothing when <code>expect</code> is <code>null</code>. When the case lists <code>args</code>, those values must match (strings ignoring case); other arguments are ignored. A refusal, or running out of tokens before choosing, is an error, not a failure.</li>
+    <li><strong>Several models:</strong> <code>--model</code> can be given more than once. A model written <code>openai:&lt;name&gt;</code> goes through OpenAI's Chat Completions API, or any API compatible with it through <code>OPENAI_BASE_URL</code>, such as a local Ollama. Tools are converted to that format and the answer converted back, so every model is graded by the same function.</li>
+    <li><strong>Other servers' tools:</strong> <code>--with other.lock.json</code> adds another server's tool list, taken from its lockfile, and runs every case with and without it. Its tools are labelled with the file name, so a pick of the other server's look-alike shows up as such and fails.</li>
+  </ul>
+  <figure><div class="scroll code"><pre><code>$ mcp-master-tester eval --model claude-opus-5-5 --model openai:qwen2:7b -- node smoke-server.js
+mcp-master-tester eval · smoke-fixture v0.0.1 · 4 tools · stdio
+
+Models: claude-opus-5-5, openai:qwen2:7b · 3 cases from test/fixtures/smoke-server.evals.json · 6 requests
+
+claude-opus-5-5
+  <span class="t-ok">pass</span>   get_weather  What is the weather? Use get_weather with {"city": "Pune"}
+  <span class="t-ok">pass</span>   ping_db      Is the database answering? ping_db
+  <span class="t-ok">pass</span>   small talk   Thanks, that is all.
+  3 of 3 passed (100%), 0 failed, 0 errors.
+  Tokens: 2,068 in, 91 out.
+
+openai:qwen2:7b
+  <span class="t-ok">pass</span>   get_weather  What is the weather? Use get_weather with {"city": "Pune"}
+  <span class="t-ok">pass</span>   ping_db      Is the database answering? ping_db
+  <span class="t-ok">pass</span>   small talk   Thanks, that is all.
+  3 of 3 passed (100%), 0 failed, 0 errors.
+  Tokens: 932 in, 74 out.
+
+Compared:
+  claude-opus-5-5  3 of 3 passed (100%)
+  openai:qwen2:7b  3 of 3 passed (100%)
+
+Every run gave the same results.
+
+<span class="t-ok">✔ passed:</span> every run reached 100%. Failing on: fail.</code></pre></div>
+  <figcaption><b>The release check for 1.13.0.</b> Claude through Anthropic's API, and qwen2 running locally in Ollama through its OpenAI-compatible API, on the fixture server's three cases. When models disagree, the report lists the cases where they differ, and which tool each one picked instead.</figcaption></figure>
+  <p>Each case is a billed request to the model's provider, and each extra model or <code>--with</code> multiplies them. The API key is read from the environment and never written anywhere. The provider SDKs are optional packages, loaded only by <code>eval</code>.</p>
+</section>
+
+<section id="freshness">
+  <h2>Time-sensitive tools</h2>
+  <p>An HTTP API can say how old a response is with headers such as <code>Age</code> or <code>Last-Modified</code>. An MCP result has no headers. If a tool returns prices, stock levels or statuses, the only place it can promise to say how old they are is its <code>outputSchema</code>.</p>
+  <p><code>lint --time-sensitive &lt;tool&gt;</code> checks that promise for the tools you name:</p>
+  <ul>
+    <li><span class="tag err">error</span> when the tool has no output schema, or no source timestamp (<code>source_updated_at</code>, <code>updated_at</code>, <code>last_modified</code>, <code>as_of</code> and similar, at any depth) that is required and can't be null. An optional timestamp is one the server can leave out exactly when it doesn't know.</li>
+    <li><span class="tag warn">warn</span> when there's no fetched-at time, so a cached copy can't be told from a fresh read.</li>
+    <li><span class="tag info">info</span> for a tool you didn't name whose output has fields like <code>price</code>, <code>status</code> or <code>stock</code>, as a hint it may belong on the list.</li>
+  </ul>
+  <figure><div class="scroll code"><pre><code>$ mcp-master-tester lint --time-sensitive get_summary -- node smoke-server.js unstructured
+mcp-master-tester lint · smoke-fixture v0.0.1 · 1 tool · stdio
+
+  <span class="t-err">error</span>  get_summary  is time-sensitive but its outputSchema has no source timestamp (when the source last changed the data, such as "source_updated_at" or "as_of"), so a stale result looks current
+  <span class="t-warn">warn</span>   get_summary  outputSchema has no fetched-at time (such as "fetched_at"), so a cached copy can't be told from a fresh read
+
+Tool list: ~72 tokens (descriptions ~5, input schemas ~12, output schemas ~29, other ~26)
+
+<span class="t-err">✖ failed:</span> 1 error, 1 warning, 1 info (add --show-info to list the info findings). Failing on: error.</code></pre></div></figure>
+  <p>Nothing changes for servers that don't use the option. The check came from people testing agents against bad data, two of whom had written it by hand.</p>
+</section>
+
+<section id="registry">
+  <h2>Registry entry check</h2>
+  <p>A server published to the official MCP Registry is described by a <code>server.json</code>. Clients that install from the registry don't read your README: they build the command from that file. For a package, the command is the runner for its type (<code>npx</code>, <code>uvx</code>, <code>docker</code> or <code>dnx</code>), then the <code>runtimeArguments</code>, then the package at its exact version, then the <code>packageArguments</code>, with environment variables from the entry.</p>
+  <p>The registry validates the file's shape, not whether that command works. The monthly scorecard found popular servers whose entries pass validation and still start the wrong program. <code>registry</code> checks for those mistakes and prints the command each package gives clients:</p>
+  <ul>
+    <li>Server arguments put in <code>runtimeArguments</code>, where npx or uvx reads them as the package to run.</li>
+    <li>A positional argument with only a <code>valueHint</code>, which clients leave off the command.</li>
+    <li>A missing or wrong <code>runtimeHint</code>, a version range instead of an exact version, a name that isn't in reverse-DNS form.</li>
+    <li>Secrets with literal defaults, <code>{placeholders}</code> with no value, and remotes over plain http.</li>
+  </ul>
+  <figure><div class="scroll code"><pre><code>$ mcp-master-tester registry server.json
+mcp-master-tester registry · io.github.example/demo v1.0.0 · from server.json
+
+  <span class="t-err">error</span>  packages[0] demo-mcp  "runtimeArguments" go to npx, before the package, so "serve" is read as the package to run (the command is: npx -y serve demo-mcp@1.0.0). Arguments for the server itself belong in "packageArguments".
+
+How a client runs it:
+  packages[0] demo-mcp  npx -y serve demo-mcp@1.0.0
+
+<span class="t-err">✖ failed:</span> 1 error, 0 warnings, 1 info (add --show-info to list the info findings). Failing on: error.</code></pre></div>
+  <figcaption><b>The most common mistake.</b> The entry meant to run <code>demo-mcp serve</code>, but clients run <code>npx -y serve demo-mcp@1.0.0</code>, which installs and starts an unrelated package called <code>serve</code>.</figcaption></figure>
+  <p><code>--name io.github.owner/server</code> checks an entry that is already published, fetched from the registry's API. <code>--start</code> goes further and starts each package and remote the way its entry says, and lists its tools. It never runs a command that would start a different package from the one the entry names: that command is reported, not run.</p>
+  <p>The same code, <code>registry.js</code>, builds the commands the scorecard runs, so the scorecard measures each server exactly the way a client would start it.</p>
+</section>
+
+<section id="action">
+  <h2>GitHub Action</h2>
+  <p>The Action is a thin layer over the command line. <code>action.yml</code> turns its inputs into environment variables, and <code>action/run.mjs</code> turns those into <code>cli.js</code> runs, one per check, each with <code>--format github</code> so findings appear as annotations on the run. It then writes a table to the job summary and sets one output per check: <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>.</p>
+  <figure><div class="scroll code"><pre><code>- uses: simplymanas/mcp-master-tester@v1
+  with:
+    command: node dist/index.js</code></pre></div>
+  <figcaption><b>The smallest setup.</b> With <code>checks</code> left empty it runs lint and the smoke test, adds <code>diff</code> when a lockfile exists, and adds <code>eval</code> when a cases file exists and an API key is set. <code>registry</code> needs no server and runs only when listed.</figcaption></figure>
+  <p>Every check runs even when an earlier one fails, so one run reports everything, and the step fails if any check did. The optional packages (the model SDKs, the tokenizer) are installed only when a check needs them, so a plain lint run stays fast.</p>
+</section>
+
+<section id="scorecard">
+  <h2>The monthly scorecard</h2>
+  <p>On the 1st of each month a workflow in this repository measures the 100 most downloaded servers in the official MCP Registry, plus the servers from the first survey, and publishes the <a href="scorecard.html">scorecard</a>. It runs other people's packages, so it is split into three jobs, and only the last one can write:</p>
+  <div class="scroll"><table>
+    <tr><th>Job</th><th>Does</th><th>Can write?</th></tr>
+    <tr><td><code>select</code></td><td class="wrap">Reads the registry and npm and PyPI download counts, and plans the run.</td><td class="wrap">No</td></tr>
+    <tr><td><code>scan</code></td><td class="wrap">Starts each server inside a container, the way its registry entry says, with no keys. Sends <code>initialize</code> and <code>tools/list</code>, nothing else, and measures the list with lint and o200k.</td><td class="wrap">No, and the repository's token isn't passed into the container</td></tr>
+    <tr><td><code>publish</code></td><td class="wrap">Checks the results, builds the page and its JSON data, and opens a pull request that is reviewed before it goes live.</td><td class="wrap">Yes, but it runs no server</td></tr>
+  </table></div>
+  <p>The scorecard isn't part of the npm package. It uses the package's own code for everything it measures, so its numbers match what <code>lint --tokenizer o200k</code> reports for your server.</p>
+</section>
+
+<section id="security">
+  <h2>Security model</h2>
+  <p>The backend can start any command you type into the stdio form. That is its job, and it is also why it must only ever obey you.</p>
+  <div class="scroll"><table>
+    <tr><th>Threat</th><th>What stops it</th></tr>
+    <tr><td class="wrap">Someone else on your network calls the backend</td><td class="wrap">It listens on <code>127.0.0.1</code> only.</td></tr>
+    <tr><td class="wrap">A website you have open sends requests to the backend</td><td class="wrap">Any request whose <code>Origin</code> isn't the app itself is refused.</td></tr>
+    <tr><td class="wrap">A hostile hostname that resolves to your machine (DNS rebinding)</td><td class="wrap">Any request whose <code>Host</code> isn't <code>127.0.0.1</code> or <code>localhost</code> on the right port is refused.</td></tr>
+    <tr><td class="wrap">An MCP server sends HTML or script in a name, schema or result</td><td class="wrap">Everything is escaped before display. A Content-Security-Policy blocks inline script and blocks the page from loading or sending anything elsewhere.</td></tr>
+    <tr><td class="wrap">A token ends up on disk</td><td class="wrap">Secrets stay in memory. Profiles store names, never values.</td></tr>
+    <tr><td class="wrap">A tool that changes data is called by accident</td><td class="wrap">Tools run only when you press Run. Destructive ones ask first. The smoke test holds back anything not clearly read-only. <code>eval</code> never calls a tool at all.</td></tr>
+    <tr><td class="wrap">An API key for <code>eval</code> leaks</td><td class="wrap">It is read from the environment for the run and never written to a file, the report or the JSON output.</td></tr>
+    <tr><td class="wrap">A registry entry starts the wrong program</td><td class="wrap"><code>registry --start</code> refuses any command that would run a package other than the one the entry names.</td></tr>
+  </table></div>
+  <p>The fourth row is not theoretical. Version 1.2.1 fixed a case where a number field's <code>minimum</code> reached the page unescaped. The policy header was added in the same release so that one missed escape can no longer run code.</p>
+</section>
+
+<section id="checklist">
+  <p class="part">Reference</p>
+  <h2>What your server must do</h2>
+  <p>Each row is something the protocol requires or a model needs, with the way the tester tells you when it's missing.</p>
+  <div class="scroll"><table>
+    <tr><th>Your server should</th><th>If it doesn't, you'll see</th></tr>
+    <tr><td class="wrap">On stdio, write only JSON-RPC to stdout and send logs to stderr</td><td class="wrap">The connection fails or drops, with your stray output in the error.</td></tr>
+    <tr><td class="wrap">Answer <code>initialize</code> and declare the capabilities it really has</td><td class="wrap">An empty Tools tab, or "no logging support" on the log-level control.</td></tr>
+    <tr><td class="wrap">Give every tool a unique name and an <code>inputSchema</code> of type object</td><td class="wrap">Lint errors.</td></tr>
+    <tr><td class="wrap">List <code>required</code> parameters, and define every one it lists</td><td class="wrap">A lint error for an undefined one. An info finding when the list is missing.</td></tr>
+    <tr><td class="wrap">Describe each tool well enough to choose it, and say when not to</td><td class="wrap">Lint warnings and info findings on descriptions.</td></tr>
+    <tr><td class="wrap">Set annotations, and set them truthfully</td><td class="wrap">An info finding when absent. A warning when a read-only tool is named like a write. The smoke test skips unmarked tools.</td></tr>
+    <tr><td class="wrap">Return problems as a result with <code>isError: true</code> and a message that says how to fix the call</td><td class="wrap">A "protocol error" badge instead of "tool error". A smoke-test failure. A lint warning for a vague message.</td></tr>
+    <tr><td class="wrap">Return <code>structuredContent</code> that matches any <code>outputSchema</code> it declares</td><td class="wrap">The result is shown with the exact field that didn't match above it, and the smoke test fails the tool.</td></tr>
+    <tr><td class="wrap">Answer every call, and keep results a reasonable size</td><td class="wrap">A timeout failure. A warning above about 10,000 tokens.</td></tr>
+    <tr><td class="wrap">Give examples, defaults or enums for required parameters</td><td class="wrap">Info findings in lint. Made-up arguments, and so weaker checks, in the smoke test.</td></tr>
+    <tr><td class="wrap">Keep the whole tool list a size clients can afford on every request</td><td class="wrap">A warning above about 10,000 tokens, or an error over your own <code>--max-tokens</code>.</td></tr>
+    <tr><td class="wrap">Change tools on purpose, not by accident</td><td class="wrap">A breaking change or a rewritten description in <code>diff</code>, until the lockfile is updated.</td></tr>
+    <tr><td class="wrap">Say how old time-sensitive results are</td><td class="wrap">An error from <code>--time-sensitive</code> when the output schema has no required source timestamp.</td></tr>
+    <tr><td class="wrap">Publish a registry entry that starts the server</td><td class="wrap">An error from <code>registry</code>, with the command clients would really run.</td></tr>
+  </table></div>
+</section>
+
+<section id="limits">
+  <h2>What it doesn't do</h2>
+  <ul>
+    <li><strong>No browser sign-in.</strong> For a remote server that needs OAuth, get a token another way and pass it as a Bearer token or header.</li>
+    <li><strong>No sampling and no roots.</strong> The tester doesn't declare them, so a server can't ask it to run a model or list folders.</li>
+    <li><strong>Form elicitation only.</strong> The newer mode where a server sends the user to a URL isn't declared.</li>
+    <li><strong>No task-based tools.</strong> A tool that must run as a long-lived task is reported as skipped.</li>
+    <li><strong>No resource subscriptions.</strong> Resources can be listed and read, not watched.</li>
+    <li><strong>Tools only, for the automated checks.</strong> Resources and prompts are browsed by hand.</li>
+    <li><strong>Evals need a model.</strong> <code>eval</code> calls Anthropic's API, OpenAI's, or one compatible with it, with your key, and each case is billed by the provider.</li>
+    <li><strong>Token counts are approximate for some models.</strong> The o200k count is exact for OpenAI's recent models. Claude's tokenizer isn't published.</li>
+    <li><strong><code>registry --start</code> runs npm and PyPI packages and remotes.</strong> Docker and NuGet packages are checked but not started.</li>
+  </ul>
+</section>
+
+<section id="files">
+  <h2>File map</h2>
+  <div class="scroll"><table>
+    <tr><th>File</th><th>Lines</th><th>Responsibility</th></tr>
+    <tr><td><code>cli.js</code></td><td>916</td><td class="wrap">Entry point. Starts the backend, or runs <code>lint</code>, <code>smoke</code>, <code>snapshot</code>, <code>diff</code>, <code>eval</code> and <code>registry</code>, including the model API calls.</td></tr>
+    <tr><td><code>server.js</code></td><td>318</td><td class="wrap">Sessions, transports, the tap, the event stream, the REST API, the request checks, the output-schema check.</td></tr>
+    <tr><td><code>public/app.js</code></td><td>1,060</td><td class="wrap">The page: connection form, lists, results, protocol log, the Lint and Smoke tabs.</td></tr>
+    <tr><td><code>public/forms.js</code></td><td>72</td><td class="wrap">Schema to form, with all escaping.</td></tr>
+    <tr><td><code>public/config-import.js</code></td><td>86</td><td class="wrap">Client config files to profiles, without secret values.</td></tr>
+    <tr><td><code>public/lint.js</code></td><td>543</td><td class="wrap">The lint rules, the read-only check, the size count and the freshness check.</td></tr>
+    <tr><td><code>public/smoke.js</code></td><td>208</td><td class="wrap">Plan, arguments, judging.</td></tr>
+    <tr><td><code>public/diff.js</code></td><td>172</td><td class="wrap">The lockfile format and the breaking-change grades.</td></tr>
+    <tr><td><code>public/evals.js</code></td><td>216</td><td class="wrap">Cases, tool conversion for each API, grading, comparing runs.</td></tr>
+    <tr><td><code>public/registry.js</code></td><td>258</td><td class="wrap">The server.json checks and the command a client builds from it.</td></tr>
+    <tr><td><code>public/theme.js</code></td><td>36</td><td class="wrap">Light and dark theme.</td></tr>
+    <tr><td><code>action/run.mjs</code></td><td>193</td><td class="wrap">The GitHub Action: inputs to command-line runs, the job summary and outputs. Not in the npm package.</td></tr>
+    <tr><td><code>scorecard/</code></td><td>687</td><td class="wrap">The monthly scorecard: choose the servers, list their tools in a container, build the page. Not in the npm package.</td></tr>
+    <tr><td><code>test/</code></td><td></td><td class="wrap">179 tests: unit tests for every rule file; the REST API and the command line against the reference server and small fixture servers; stand-ins for the model APIs; the Action and the scorecard; a size and dependency budget.</td></tr>
+  </table></div>
+  <p>Everything in <code>public/</code> except <code>app.js</code> and <code>theme.js</code> is pure functions, with no access to the page or the network. That is what lets the browser, the command line, the Action, the scorecard and the tests share one implementation of each rule.</p>
+</section>
+
+<p class="closing">MCP Master Tester is open source under the MIT licence: <a href="https://github.com/simplymanas/mcp-master-tester">github.com/simplymanas/mcp-master-tester</a>. The wire captures and command output on this page come from version 1.13.0, talking over stdio to the reference server (<code>@modelcontextprotocol/server-everything</code> 2026.8.31) and to the project's test fixture server, using MCP protocol version 2025-11-25. For how to use each command, see the <a href="guide.html">docs</a>.</p>
+</main>
+</div>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <span>MCP Master Tester · MIT licence · by <a href="https://github.com/simplymanas" target="_blank" rel="noopener">@simplymanas</a></span>
+    <nav aria-label="Footer">
+      <a href="./">Home</a>
+      <a href="https://github.com/simplymanas/mcp-master-tester" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://www.npmjs.com/package/mcp-master-tester" target="_blank" rel="noopener">npm</a>
+      <a href="https://github.com/simplymanas/mcp-master-tester/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

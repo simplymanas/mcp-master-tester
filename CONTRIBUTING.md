@@ -10,7 +10,7 @@ Thanks for helping! Every contribution counts, from typo fixes to new features. 
 
 ## Set up
 
-Requires Node.js 20+.
+Requires Node.js 20+. For a tour of the code before you start, read [How MCP Master Tester works](https://simplymanas.github.io/mcp-master-tester/how-it-works.html): the protocol from the server's side, then each part of the tester and the file that holds it.
 
 ```bash
 # Fork the repo on GitHub, then:
