@@ -10,11 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   activeServers, packageCandidates, commandFor, pickTop, planServers, registryStats, pypiName, packageId,
-  checkScanResult, serverMetrics, changeSince, median, shownTokens,
+  checkScanResult, serverMetrics, changeSince, median, shownTokens, hasEnum, alreadyThisMonth,
 } from '../scorecard/lib.mjs';
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base';
 import { reasonFor, buildScorecard } from '../scorecard/build.mjs';
-import { renderPage, REASONS, notMeasuredReason } from '../scorecard/page.mjs';
+import { renderPage, REASONS, notMeasuredReason, concentration } from '../scorecard/page.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OFFICIAL = 'io.modelcontextprotocol.registry/official';
@@ -109,6 +109,32 @@ test('checkScanResult trusts nothing the scan wrote', () => {
   assert.equal(ok.server.name.length, 200);
   assert.equal(ok.server.version, null);
   assert.deepEqual(checkScanResult({ id: 'mine', ok: false, error: 'e'.repeat(999) }, 'mine').error.length, 200);
+  // The second listing is kept only in exactly the expected shape.
+  assert.deepEqual(checkScanResult({ id: 'mine', ok: true, tools, relisted: { same: false, tools: 2 } }, 'mine').relisted, { same: false, tools: 2 });
+  for (const bad of [{ same: 'no', tools: 2 }, { same: true, tools: -1 }, { same: true, tools: 1.5 }, { same: true }, 'same', [true]]) {
+    assert.equal(checkScanResult({ id: 'mine', ok: true, tools, relisted: bad }, 'mine').relisted, null, JSON.stringify(bad));
+  }
+  assert.equal(checkScanResult({ id: 'mine', ok: true, tools }, 'mine').relisted, null, 'older scans have none');
+});
+
+test('hasEnum and paramsEnum: parameters that list their allowed values', () => {
+  assert.ok(hasEnum({ type: 'string', enum: ['asc', 'desc'] }));
+  assert.ok(hasEnum({ type: 'array', items: { type: 'string', enum: ['a', 'b'] } }));
+  assert.ok(hasEnum({ oneOf: [{ const: 'a' }, { const: 'b' }] }));
+  assert.ok(!hasEnum({ anyOf: [{ const: 'a' }, { type: 'string' }] }), 'a choice with a free-form option is not a fixed list');
+  assert.ok(!hasEnum({ type: 'string', enum: [] }));
+  assert.ok(!hasEnum({ type: 'string', description: 'One of: asc, desc' }), 'options in the description are not an enum');
+  assert.ok(!hasEnum(null));
+  const m = serverMetrics([{ name: 'sort', inputSchema: { type: 'object', properties: { order: { type: 'string', enum: ['asc', 'desc'] }, by: { type: 'string' }, tags: { type: 'array', items: { enum: ['x'] } } } } }]);
+  assert.deepEqual([m.params, m.paramsEnum], [3, 2]);
+});
+
+test('alreadyThisMonth: a late scheduled run finds the month\'s scorecard, published or on a branch', () => {
+  assert.equal(alreadyThisMonth('2026-12-02', { files: ['2026-11-21.json', '2026-12-01.json'] }), '2026-12-01.json');
+  assert.equal(alreadyThisMonth('2026-12-02', { branches: ['main', 'scorecard/2026-12-01'] }), 'scorecard/2026-12-01');
+  assert.equal(alreadyThisMonth('2027-01-01', { files: ['2026-12-01.json'], branches: ['scorecard/2026-12-02'] }), null, 'last month does not count');
+  assert.equal(alreadyThisMonth('2027-01-01', { files: ['2027-01-01.json.bak', 'notes-2027-01-01.json'] }), null);
+  assert.equal(alreadyThisMonth('not a date', { files: ['2027-01-01.json'] }), null);
 });
 
 test('serverMetrics: the first survey\'s measures, plus what changed since last time', () => {
@@ -193,6 +219,38 @@ test('the table names each server\'s largest tool, by the count the page shows',
   assert.match(html, /lint --tokenizer o200k<\/code> counts the way this page does/);
 });
 
+test('page: tokens per tool, how concentrated size and missing labels are, enums and stable lists', () => {
+  const plan = planFor(['big', 'heavy', 'bare', 'a', 'b', 'c'].map((id, i) => ({ id, name: id.toUpperCase(), by: 't', rank: i + 1, downloads: 10 - i, source: 'top', package: { type: 'npm', identifier: id, version: '1' }, command: ['x'], env: {}, needs: [] })));
+  const scan = mkdtempSync(path.join(os.tmpdir(), 'mcpt-sc-'));
+  const tool = (name, extra = {}) => ({ name, description: `Does ${name}.`, inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['a', 'b'] }, q: { type: 'string' } } }, annotations: { readOnlyHint: true }, ...extra });
+  const write = (id, tools, relisted) => writeFileSync(path.join(scan, `${id}.json`), JSON.stringify({ id, ok: true, server: { name: id }, tools, ...(relisted ? { relisted } : {}) }));
+  write('big', Array.from({ length: 30 }, (_, i) => tool(`t${i}`)), { same: true, tools: 30 });
+  write('heavy', [tool('h1', { description: 'Long. '.repeat(400) }), tool('h2', { description: 'Long. '.repeat(400) })], { same: false, tools: 3 });
+  write('bare', [tool('x1', { annotations: undefined }), tool('x2', { annotations: undefined }), tool('x3', { annotations: undefined })], { same: true, tools: 3 });
+  for (const id of ['a', 'b', 'c']) write(id, [tool(`${id}1`), tool(`${id}2`)], { same: true, tools: 2 });
+  const data = buildScorecard(plan, scan, null, '9.9.9');
+  rmSync(scan, { recursive: true, force: true });
+  const html = renderPage(data);
+  const by = Object.fromEntries(data.servers.map((r) => [r.id, r]));
+  assert.deepEqual(by.heavy.relisted, { same: false, tools: 3 }, 'the second listing reaches the data');
+  assert.match(html, new RegExp(`${Math.round(shownTokens(by.big.metrics) / 30).toLocaleString('en-US')} per tool`), 'tokens per tool in the table');
+  assert.match(html, /The 5 largest servers carry \d+% of all the tokens measured/);
+  assert.match(html, /the most per tool is HEAVY, at [\d,]+ per tool across 2 tools/);
+  assert.match(html, /The 3 tools without labels are on 1 server, and the one with the most account for 100% of them; BARE alone has 3\. 5 of 6 servers label every tool\./);
+  assert.match(html, /\d+ of \d+ list their allowed values as an enum/);
+  assert.match(html, /1 server gave a different tool list when asked a second time in the same session: HEAVY\./);
+  assert.match(html, /<code>tools\/list<\/code> \(twice, to check the list is stable\)/);
+  assert.match(html, /Clients that load tools on demand/);
+  const c = concentration(data.servers.filter((r) => r.metrics));
+  assert.deepEqual([c.unlabelledTotal, c.unlabelledServers, c.allLabelled], [3, 1, 5]);
+
+  // A month measured before enums and the second listing: those lines stay out rather than show zeros.
+  const old = { ...data, servers: data.servers.map((r) => { const { paramsEnum, ...metrics } = r.metrics; return { ...r, metrics, relisted: undefined }; }) };
+  const oldHtml = renderPage(old);
+  assert.doesNotMatch(oldHtml, /as an enum|Stable lists|\(twice/);
+  assert.match(oldHtml, /Per tool:/);
+});
+
 test('baseline.json: the first survey\'s servers, each with a command or a URL', () => {
   const baseline = JSON.parse(readFileSync(path.join(root, 'scorecard/baseline.json'), 'utf8'));
   assert.equal(new Set(baseline.map((b) => b.id)).size, baseline.length, 'ids are unique');
@@ -217,6 +275,25 @@ test('the workflow keeps the job that runs servers away from write access and ca
   const reminder = readFileSync(path.join(root, '.github/workflows/scorecard-reminder.yml'), 'utf8');
   assert.match(reminder, /cron: '0 9 28 \* \*'/, 'the reminder comes before the 1st');
   assert.deepEqual([...reminder.matchAll(/^\s+(\w[\w-]*): (?:write|read)$/gm)].map((m) => m[1]), ['issues'], 'it can only open issues');
+  // A late scheduled run stops when the month already has a scorecard; manual runs always go ahead.
+  const select = job('select');
+  assert.match(select, /if: github\.event_name == 'schedule'\n\s+run: \|\n\s+git ls-remote --heads origin 'refs\/heads\/scorecard\/\*'/);
+  assert.match(select, /node scorecard\/already\.mjs docs\/scorecard >> "\$GITHUB_OUTPUT"/);
+  assert.match(select, /- name: Plan the run\n\s+if: steps\.already\.outputs\.skip != 'true'/);
+  assert.match(scan, /if: needs\.select\.outputs\.skip != 'true'/);
+  assert.match(job('publish'), /needs: scan/, 'publish is skipped with the scan');
+});
+
+test('already.mjs prints skip=true only when this month has a scorecard', async () => {
+  const run = (date, branches) => new Promise((resolve) => {
+    const p = execFile(process.execPath, ['scorecard/already.mjs', 'docs/scorecard', date], { cwd: root }, (err, stdout, stderr) => resolve({ code: err ? 1 : 0, stdout, stderr }));
+    p.stdin.end(branches.join('\n'));
+  });
+  const december = await run('2026-12-02', []);
+  assert.equal(december.stdout.trim(), 'skip=true', 'docs/scorecard has 2026-12-01.json');
+  assert.match(december.stderr, /2026-12-01\.json/);
+  assert.equal((await run('2099-03-01', [])).stdout.trim(), 'skip=false');
+  assert.equal((await run('2099-03-02', ['scorecard/2099-03-01'])).stdout.trim(), 'skip=true', 'an open scorecard branch counts');
 });
 
 const node = (args, opts = {}) => new Promise((resolve) => {
@@ -230,6 +307,7 @@ test('end to end: scan the fixture servers, then build the data and the page', a
     const plan = planFor([
       { id: 'smoke', name: 'Smoke fixture', by: 'tests', rank: 1, downloads: 100, source: 'top', package: { type: 'npm', identifier: 'smoke', version: '1' }, command: fixture('smoke-server.js'), env: {}, needs: [] },
       { id: 'lint', name: 'Lint fixture', by: 'tests', rank: 2, downloads: 50, source: 'top', package: { type: 'npm', identifier: 'lint', version: '1' }, command: fixture('lint-server.js'), env: {}, needs: [] },
+      { id: 'shifting', name: 'Shifting fixture', by: 'tests', rank: 6, downloads: 1, source: 'top', package: { type: 'npm', identifier: 'shifting', version: '1' }, command: fixture('shifting-list-server.js'), env: {}, needs: [] },
       { id: 'hangs', name: 'Hangs', by: 'tests', rank: 3, downloads: 10, source: 'top', package: null, command: ['node', '-e', 'setInterval(() => {}, 1000)'], env: {}, needs: [] },
       { id: 'missing', name: 'Missing', by: 'tests', rank: 4, downloads: 5, source: 'top', package: null, command: ['no-such-command-mcpt'], env: {}, needs: [] },
       { id: 'setup', name: 'Needs setup', by: 'tests', rank: 5, downloads: 1, source: 'top', package: null, problem: 'needs directory' },
@@ -251,7 +329,7 @@ test('end to end: scan the fixture servers, then build the data and the page', a
 
     const build = await node(['scorecard/build.mjs', planFile, scanDir, docs]);
     assert.equal(build.code, 0, build.stdout + build.stderr);
-    assert.match(build.stdout, /scorecard 2026-12-01: 2 of 5 servers measured/);
+    assert.match(build.stdout, /scorecard 2026-12-01: 3 of 6 servers measured/);
     const data = JSON.parse(readFileSync(path.join(docs, 'scorecard', '2026-12-01.json'), 'utf8'));
     assert.equal(data.previous, '2026-11-01');
     const by = Object.fromEntries(data.servers.map((r) => [r.id, r]));
@@ -259,10 +337,14 @@ test('end to end: scan the fixture servers, then build the data and the page', a
     assert.equal(by.smoke.metrics.o200k, countTokens(smokeTools.map((t) => JSON.stringify(t)).join('')), 'build counts with o200k');
     assert.ok(by.lint.metrics.lint.error > 0);
     assert.deepEqual([by.hangs.reason, by.missing.reason, by.setup.reason], ['timeout', 'exited', 'setup']);
+    assert.deepEqual(by.smoke.relisted, { same: true, tools: 4 }, 'listed twice, the same both times');
+    assert.deepEqual(by.shifting.relisted, { same: false, tools: 2 }, 'a list that changes on the second request is caught');
+    assert.equal(by.shifting.metrics.tools, 1, 'the first listing is the one measured');
     const html = readFileSync(path.join(docs, 'scorecard.html'), 'utf8');
     assert.match(html, /Compared with the scorecard of 1 November 2026: 1 server changed its tool list, adding 1 tool/);
     assert.match(html, /<strong>Hangs<\/strong>.*no answer within 3 minutes/);
     assert.match(html, /<strong>Needs setup<\/strong>.*needs a setting/);
+    assert.match(html, /1 server gave a different tool list when asked a second time in the same session: Shifting fixture\./);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

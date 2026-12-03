@@ -1,7 +1,7 @@
 // Monthly scorecard: render docs/scorecard.html from one month's data and the month before.
 // Every string from a server or the registry is escaped, and the page loads nothing but site.css,
 // under the same Content-Security-Policy as the rest of the site.
-import { shownTokens as tok, shownTokensWithoutOutputSchemas as tokNoOut } from './lib.mjs';
+import { shownTokens as tok, shownTokensWithoutOutputSchemas as tokNoOut, median } from './lib.mjs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const n = (x) => (x === null || x === undefined ? '' : Number(x).toLocaleString('en-US'));
@@ -119,6 +119,27 @@ function changes(d) {
   return `${out.join('\n')}\n`;
 }
 
+// Tokens per tool, for servers with more than one: many small tools and a few heavy ones are different fixes.
+const perTool = (m) => (m.tools ? Math.round(tok(m) / m.tools) : 0);
+const perToolLine = (m) => (m.tools > 1 ? `<span class="pkg">${n(perTool(m))} per tool</span>` : '');
+
+// How concentrated the size and the missing labels are: the share held by the few largest.
+export function concentration(measured) {
+  const total = measured.reduce((k, r) => k + tok(r.metrics), 0);
+  const bySize = [...measured].sort((a, b) => tok(b.metrics) - tok(a.metrics));
+  const top5Share = total ? Math.round((100 * bySize.slice(0, 5).reduce((k, r) => k + tok(r.metrics), 0)) / total) : 0;
+  const multi = measured.filter((r) => r.metrics.tools > 1);
+  const heaviest = [...multi].sort((a, b) => perTool(b.metrics) - perTool(a.metrics))[0] ?? null;
+  const unlabelled = measured.map((r) => ({ r, k: r.metrics.tools - r.metrics.labelled })).filter((x) => x.k > 0).sort((a, b) => b.k - a.k || a.r.name.localeCompare(b.r.name));
+  const unlabelledTotal = unlabelled.reduce((k, x) => k + x.k, 0);
+  return {
+    top5Share, medianPerTool: median(multi.map((r) => perTool(r.metrics))), heaviest,
+    unlabelledTotal, unlabelledServers: unlabelled.length, unlabelledTop: unlabelled.slice(0, 5),
+    unlabelledTop5Share: unlabelledTotal ? Math.round((100 * unlabelled.slice(0, 5).reduce((k, x) => k + x.k, 0)) / unlabelledTotal) : 0,
+    allLabelled: measured.filter((r) => r.metrics.tools && r.metrics.labelled === r.metrics.tools).length,
+  };
+}
+
 // The tool to trim first, for servers with more than one.
 const largestLine = (m) => (m.largest && m.tools > 1
   ? `<span class="pkg wrap">largest: ${esc(m.largest.name)} (${n(m.largest.o200k ?? m.largest.tokens)})</span>` : '');
@@ -136,12 +157,19 @@ export function renderPage(d) {
   const sorted = [...measured].sort((a, b) => tok(b.metrics) - tok(a.metrics) || a.name.localeCompare(b.name));
   const topCount = rows.filter((r) => r.rank).length;
   const specErrors = measured.filter((r) => r.metrics.lint.error);
+  const conc = concentration(measured);
+  // Enum counts and the second listing started in January 2027; older data has neither.
+  const enumKnown = measured.filter((r) => r.metrics.paramsEnum !== undefined);
+  const paramsEnum = enumKnown.reduce((k, r) => k + r.metrics.paramsEnum, 0);
+  const paramsEnumOf = enumKnown.reduce((k, r) => k + r.metrics.params, 0);
+  const relistKnown = measured.filter((r) => r.relisted);
+  const unstable = relistKnown.filter((r) => !r.relisted.same);
 
   const table = sorted.map((r) => {
     const m = r.metrics;
     return `<tr><td>${esc(r.name)}<span class="pkg">${esc(pkgLine(r))}</span></td>`
       + `<td class="num">${r.rank ? `${n(r.rank)}<span class="pkg">${n(r.downloads)}</span>` : '<span class="muted">survey</span>'}</td>`
-      + `<td class="num">${n(m.tools)}</td><td class="num">${n(tok(m))}${tokNoOut(m) !== undefined && tokNoOut(m) < tok(m) ? `<span class="pkg wrap">${n(tokNoOut(m))} without output schemas</span>` : ''}${largestLine(m)}</td>${changeCell(r.change)}`
+      + `<td class="num">${n(m.tools)}</td><td class="num">${n(tok(m))}${perToolLine(m)}${tokNoOut(m) !== undefined && tokNoOut(m) < tok(m) ? `<span class="pkg wrap">${n(tokNoOut(m))} without output schemas</span>` : ''}${largestLine(m)}</td>${changeCell(r.change)}`
       + `<td class="num">${n(m.labelled)} of ${n(m.tools)}</td><td class="num">${n(m.paramsNoDescription)} of ${n(m.params)}</td>`
       + `<td class="num">${m.lint.error ? `<strong>${n(m.lint.error)}</strong>` : '0'} / ${n(m.lint.warn)}</td></tr>`;
   }).join('\n');
@@ -165,9 +193,11 @@ export function renderPage(d) {
 ${changes(d)}
   <h2>What the numbers say</h2>
   <ul>
-    <li><strong>Size:</strong> ${plural(over.length, 'server')} send${over.length === 1 ? 's' : ''} over 10,000 tokens with every request${over.length ? `: ${over.sort((a, b) => tok(b.metrics) - tok(a.metrics)).slice(0, 6).map((r) => `${esc(r.name)} (${n(tok(r.metrics))})`).join(', ')}${over.length > 6 ? ' and others' : ''}` : ''}. Lint warns at about the same point, by its own estimate.</li>
-    <li><strong>Safety labels:</strong> ${n(labelled)} of ${plural(tools, 'tool')} have annotations such as <code>readOnlyHint</code>. ${plural(measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length, 'server')} label none of ${measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length === 1 ? 'its' : 'their'} tools.</li>
-    <li><strong>Parameters:</strong> ${n(paramsNo)} of ${plural(params, 'parameter')} have no description of their own.</li>
+    <li><strong>Size:</strong> ${plural(over.length, 'server')} send${over.length === 1 ? 's' : ''} over 10,000 tokens with every request${over.length ? `: ${over.sort((a, b) => tok(b.metrics) - tok(a.metrics)).slice(0, 6).map((r) => `${esc(r.name)} (${n(tok(r.metrics))})`).join(', ')}${over.length > 6 ? ' and others' : ''}` : ''}. Lint warns at about the same point, by its own estimate.${measured.length > 5 ? ` The 5 largest servers carry ${conc.top5Share}% of all the tokens measured.` : ''}</li>${conc.heaviest ? `
+    <li><strong>Per tool:</strong> the median server spends ${n(conc.medianPerTool)} tokens on each tool. Some servers are large because they have many small tools, others because each tool is heavy: the most per tool is ${esc(conc.heaviest.name)}, at ${n(perTool(conc.heaviest.metrics))} per tool across ${plural(conc.heaviest.metrics.tools, 'tool')}. Fewer tools and shorter tools are different fixes.</li>` : ''}
+    <li><strong>Safety labels:</strong> ${n(labelled)} of ${plural(tools, 'tool')} have annotations such as <code>readOnlyHint</code>. ${plural(measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length, 'server')} label none of ${measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length === 1 ? 'its' : 'their'} tools.${conc.unlabelledTotal ? ` The ${plural(conc.unlabelledTotal, 'tool')} without labels are on ${plural(conc.unlabelledServers, 'server')}, and the ${Math.min(5, conc.unlabelledServers) === 1 ? 'one' : n(Math.min(5, conc.unlabelledServers))} with the most account for ${conc.unlabelledTop5Share}% of them${conc.unlabelledTop[0] ? `; ${esc(conc.unlabelledTop[0].r.name)} alone has ${n(conc.unlabelledTop[0].k)}` : ''}. ${n(conc.allLabelled)} of ${n(measured.length)} servers label every tool.` : ''}</li>
+    <li><strong>Parameters:</strong> ${n(paramsNo)} of ${plural(params, 'parameter')} have no description of their own.${enumKnown.length ? ` ${n(paramsEnum)} of ${n(paramsEnumOf)} list their allowed values as an enum, which lets a model choose a valid value instead of guessing one.` : ''}</li>${relistKnown.length ? `
+    <li><strong>Stable lists:</strong> ${unstable.length ? `${plural(unstable.length, 'server')} gave a different tool list when asked a second time in the same session: ${unstable.map((r) => esc(r.name)).join(', ')}. A client that lists tools once and keeps the result can then work from a list the server no longer gives.` : `every server that was asked twice gave the same tool list both times${relistKnown.length < measured.length ? ` (${n(relistKnown.length)} of ${n(measured.length)}; the rest didn't answer the second request)` : ''}.`}</li>` : ''}
     <li><strong>Spec errors:</strong> ${specErrors.length ? `${plural(specErrors.length, 'server')} ${specErrors.length === 1 ? 'has' : 'have'} at least one lint error, such as an input schema that isn't an object or a duplicate tool name: ${specErrors.map((r) => esc(r.name)).join(', ')}.` : 'no server has a lint error, such as an input schema that isn\'t an object or a duplicate tool name.'}</li>
   </ul>
 
@@ -195,9 +225,10 @@ ${failed}
     <li><strong>When:</strong> ${esc(day(d.date))}, by a scheduled GitHub Actions workflow in this project's repository. The results arrive as a pull request, which I review before it's published.</li>
     <li><strong>Which servers:</strong> the ${n(topCount)} registry servers whose npm or PyPI package had the most downloads in the last 30 days, run over stdio, plus the servers from the first survey. Download counts come from npm's public API (for scoped packages, from npm's search results, which cover the ${n(d.method.npmSearchDepth)} most relevant "mcp" packages) and from the public PyPI download dataset. Downloads count every install of a package, so a large tool that also includes an MCP server, such as a cloud provider's command line, ranks by all its users. Remote-only servers have no download counts, so only the survey's remote servers are included.${(d.method.notes ?? []).map((x) => ` ${esc(x)}`).join('')}</li>
     <li><strong>How:</strong> each package is the version the registry lists, run with <code>npx</code> or <code>uvx</code> and only the arguments and environment defaults its registry entry gives, read the way the registry's schema defines them. A server whose entry doesn't give a working command is listed as not started; its publisher can fix the entry. No key or token is supplied. Each runs inside a container with no access to the repository's credentials, and its output is checked before use.</li>
-    <li><strong>Only tool lists were read.</strong> Each server got <code>initialize</code> and <code>tools/list</code>, nothing else. The lists were checked with MCP Master Tester ${esc(d.lintVersion)}'s lint.</li>
+    <li><strong>Only tool lists were read.</strong> Each server got <code>initialize</code> and <code>tools/list</code>${relistKnown.length ? ' (twice, to check the list is stable)' : ''}, nothing else. The lists were checked with MCP Master Tester ${esc(d.lintVersion)}'s lint.</li>
     <li><strong>Tokens are counted</strong> with OpenAI's o200k tokenizer (the one GPT-4o and later use), over each tool definition as compact JSON. Claude's tokenizer isn't published, and other models count differently, so compare servers with each other rather than reading a figure as exact for every model. Clients also wrap tool lists in their own format, which adds a little. The counts include output schemas, which not every client passes to the model; where a server declares them, the table also gives the count without them.</li>
     <li><strong>Earlier figures were estimates.</strong> The first survey estimated tokens as characters divided by four, which comes out about 13% higher than o200k across the survey's servers. The data files keep both. Thanks to a reader on LinkedIn whose question led to the real counts. Lint still estimates by default; <code>mcp-master-tester lint --tokenizer o200k</code> counts the way this page does, so a server's own CI budget can match these numbers.</li>
+    <li><strong>Clients differ.</strong> These figures are what a client sends when it puts every tool definition in front of the model on every request, which many clients and agent frameworks still do. Clients that load tools on demand, such as those with tool search, send little more than names up front, then the full definition of each tool they load, so they pay far less up front for a large server.</li>
     <li><strong>Settings change the numbers.</strong> Several servers can expose fewer tools through their options. These figures are for the defaults.</li>
     <li><strong>The data:</strong> every month's numbers are in <a href="https://github.com/simplymanas/mcp-master-tester/tree/main/docs/scorecard" target="_blank" rel="noopener">docs/scorecard</a> as JSON.</li>
   </ul>
