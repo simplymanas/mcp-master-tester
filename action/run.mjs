@@ -1,7 +1,7 @@
 // MCP Master Tester — GitHub Action entry point (action.yml at the repo root runs this).
 // Author: @simplymanas
 //
-// Turns the action's inputs into `cli.js lint`, `smoke`, `diff` and `eval` runs with --format github, passes
+// Turns the action's inputs into `cli.js lint`, `smoke`, `diff`, `eval` and `registry` runs with --format github, passes
 // their output through (so the annotations appear on the run), and writes a job summary and the
 // step outputs. Not part of the npm package. The pure functions are exported for test/action.test.js.
 
@@ -14,7 +14,7 @@ const LINT_FAIL = ['error', 'warn', 'info', 'never'];
 const SMOKE_FAIL = ['fail', 'warn', 'skip', 'never'];
 const DIFF_FAIL = ['breaking', 'warn', 'info', 'never'];
 const EVAL_FAIL = ['fail', 'never'];
-const CHECKS = ['lint', 'smoke', 'diff', 'eval'];
+const CHECKS = ['lint', 'smoke', 'diff', 'eval', 'registry'];
 const MAX_ROWS = 50;
 
 export class InputError extends Error {}
@@ -38,7 +38,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
   };
 
   const checks = items('CHECKS').map((c) => c.toLowerCase());
-  for (const c of checks) if (!CHECKS.includes(c)) throw new InputError(`checks can only list lint, smoke, diff and eval (got "${c}")`);
+  for (const c of checks) if (!CHECKS.includes(c)) throw new InputError(`checks can only list lint, smoke, diff, eval and registry (got "${c}")`);
   const lockfile = get('LOCKFILE') || 'mcp-tools.lock.json';
   const cases = get('EVAL_CASES') || 'mcp-evals.json';
   const apiKey = get('ANTHROPIC_API_KEY');
@@ -49,8 +49,10 @@ export function planRuns(env, { exists = existsSync } = {}) {
 
   const command = get('COMMAND');
   const url = get('URL');
+  // registry reads server.json and needs no running server; every other check does.
+  const needsServer = wanted.some((c) => c !== 'registry');
   if (command && url) throw new InputError('Give either command or url, not both.');
-  if (!command && !url) throw new InputError('No server given: set command (a stdio server, e.g. "node dist/index.js") or url.');
+  if (needsServer && !command && !url) throw new InputError('No server given: set command (a stdio server, e.g. "node dist/index.js") or url.');
 
   const common = ['--format', 'github', '--timeout', get('TIMEOUT') || '30000'];
   let server;
@@ -94,6 +96,11 @@ export function planRuns(env, { exists = existsSync } = {}) {
     if (get('EVAL_EFFORT')) opts.push('--effort', get('EVAL_EFFORT'));
     // The key goes to the eval run only, as the variable the Anthropic SDK reads.
     runs.push({ check: 'eval', argv: ['eval', ...common, ...tail(opts)], env: { ANTHROPIC_API_KEY: apiKey } });
+  }
+  if (wanted.includes('registry')) {
+    const opts = ['--fail-on', oneOf('REGISTRY_FAIL_ON', LINT_FAIL, 'error'), ...(bool('REGISTRY_START') ? ['--start'] : [])];
+    // No --timeout: the registry command's own default allows for downloading each package first.
+    runs.push({ check: 'registry', argv: ['registry', get('SERVER_JSON') || 'server.json', '--format', 'github', ...opts] });
   }
   return runs;
 }
@@ -165,7 +172,7 @@ async function main() {
     console.log(`::error title=MCP Master Tester::${err.message}`);
     return 2;
   }
-  const results = { lint: 'skipped', smoke: 'skipped', diff: 'skipped', eval: 'skipped' };
+  const results = { lint: 'skipped', smoke: 'skipped', diff: 'skipped', eval: 'skipped', registry: 'skipped' };
   let worst = 0;
   for (const { check, argv, env } of runs) {
     console.log(`::group::MCP ${check}`);

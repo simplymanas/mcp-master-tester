@@ -32,9 +32,9 @@ inputs:
     required: false
   checks:
     description: >-
-      Which checks to run, comma-separated: lint, smoke, diff, eval. Left empty, it runs lint and
-      smoke, plus diff when the lockfile exists, plus eval when the cases file exists and
-      anthropic-api-key is set.
+      Which checks to run, comma-separated: lint, smoke, diff, eval, registry. Left empty, it runs
+      lint and smoke, plus diff when the lockfile exists, plus eval when the cases file exists and
+      anthropic-api-key is set. registry runs only when listed, and needs no command or url.
     required: false
     default: ''
   lint-fail-on:
@@ -107,6 +107,20 @@ inputs:
     description: Fail eval below eval-pass-rate (fail), or never.
     required: false
     default: fail
+  server-json:
+    description: For the registry check, the server.json to check.
+    required: false
+    default: server.json
+  registry-fail-on:
+    description: Fail on registry findings at this level or worse. error, warn, info or never.
+    required: false
+    default: error
+  registry-start:
+    description: >-
+      For the registry check, also start each package and remote the way server.json says and list
+      its tools. This runs the package. PyPI packages need uv on the runner (astral-sh/setup-uv).
+    required: false
+    default: 'false'
   timeout:
     description: Milliseconds to wait for connecting, listing tools, or one tool call.
     required: false
@@ -125,6 +139,9 @@ outputs:
   eval:
     description: passed, failed, error (couldn't run) or skipped
     value: ${{ steps.run.outputs.eval }}
+  registry:
+    description: passed, failed, error (couldn't run) or skipped
+    value: ${{ steps.run.outputs.registry }}
 
 runs:
   using: composite
@@ -168,5 +185,8 @@ runs:
         MMT_EVAL_EFFORT: ${{ inputs.eval-effort }}
         MMT_EVAL_PASS_RATE: ${{ inputs.eval-pass-rate }}
         MMT_EVAL_FAIL_ON: ${{ inputs.eval-fail-on }}
+        MMT_SERVER_JSON: ${{ inputs.server-json }}
+        MMT_REGISTRY_FAIL_ON: ${{ inputs.registry-fail-on }}
+        MMT_REGISTRY_START: ${{ inputs.registry-start }}
         MMT_TIMEOUT: ${{ inputs.timeout }}
       run: node "$GITHUB_ACTION_PATH/action/run.mjs"

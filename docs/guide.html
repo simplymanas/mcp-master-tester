@@ -55,6 +55,7 @@
       </li>
       <li><a href="#diff">Breaking changes</a></li>
       <li><a href="#evals">Tool-selection evals</a></li>
+      <li><a href="#registry">Registry entry check</a></li>
       <li><a href="#ci">GitHub Actions</a></li>
       <li><a href="#security">Security</a></li>
       <li><a href="#limitations">Limitations</a></li>
@@ -330,6 +331,32 @@ Tokens: 14,670 in, 930 out.</code></pre>
         <li><code>--fail-on fail|never</code> and <code>--format text|json|github</code>, as for the other commands. A bad key or model stops the run with exit code 2.</li>
       </ul>
       <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so everything else keeps two dependencies. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
+    </section>
+
+    <section id="registry">
+      <h2>Registry entry check</h2>
+      <p>Publishing to the <a href="https://registry.modelcontextprotocol.io" target="_blank" rel="noopener">official MCP Registry</a> means writing a <code>server.json</code>. Clients that install from the registry build the command that starts your server from that file, so an entry that passes the registry's validation can still give a command that doesn't start it. The monthly <a href="scorecard.html">scorecard</a> finds several each month. <code>registry</code> checks the file the way the registry's schema defines it, and shows the command clients will run:</p>
+      <pre><code>npx mcp-master-tester registry server.json --start
+npx mcp-master-tester registry --name io.github.you/your-server   # an entry already published</code></pre>
+      <pre><code>  error  packages[0] firebase-tools  "runtimeArguments" go to npx, before the package, so "mcp" is read as the
+                                     package to run (the command is: npx -y mcp firebase-tools@14.27.0).
+                                     Arguments for the server itself belong in "packageArguments".
+
+How a client runs it:
+  packages[0] firebase-tools  npx -y mcp firebase-tools@14.27.0</code></pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Level</th><th>What it finds</th></tr></thead>
+          <tbody>
+            <tr><td><code>error</code></td><td>A field the registry requires is missing or wrong: a <code>name</code> that isn't reverse-DNS with one slash, a <code>description</code> over 100 characters, a <code>version</code> that's a range. A package with no <code>transport</code>, a remote with no https URL, a URL placeholder that nothing defines. A word in <code>runtimeArguments</code> that npx or uvx would read as the package to run.</td></tr>
+            <tr><td><code>warn</code></td><td>A positional argument with only a <code>valueHint</code>, which clients leave off the command. A package with no <code>version</code>. <code>runtimeArguments</code> with no <code>runtimeHint</code>, or a hint for another kind of package. A secret with a value every user gets. A <code>{placeholder}</code> left as literal text. An http:// remote.</td></tr>
+            <tr><td><code>info</code></td><td>Inputs users must supply, and a missing <code>repository</code>. Hidden in text output unless <code>--show-info</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Starting it</h3>
+      <p><code>--start</code> runs each npm and PyPI package, and connects to each remote, exactly as the entry says, then lists the tools. It runs the package, so use it on your own servers or ones you trust; it never starts a command that would run a different package from the one the entry names. Defaults the entry gives are used; pass any keys with <code>--env NAME=value</code> or <code>--header "Name: value"</code>. The first run downloads the package, so the timeout is 120 seconds unless you set <code>--timeout</code>. Container images and other package types are checked but not started yet.</p>
+      <p>In the GitHub Action, add <code>registry</code> to <code>checks</code>; it needs no <code>command</code> or <code>url</code>. <code>server-json</code> names the file (default <code>server.json</code>), <code>registry-fail-on</code> sets the level, and <code>registry-start: true</code> starts it. PyPI packages need uv on the runner (<code>astral-sh/setup-uv</code>).</p>
     </section>
 
     <section id="ci">
