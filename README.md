@@ -454,6 +454,30 @@ It checks the fields the registry requires (a reverse-DNS `name`, a `description
 
 `--start` runs each npm and PyPI package, and connects to each remote, exactly as the entry says, and lists the tools. It runs the package, so use it on your own servers or ones you trust. It never starts a command that would run a different package from the one named. Pass any keys a server needs with `--env` or `--header`. In the [GitHub Action](#github-action), add `registry` to `checks`; it needs no `command` or `url`.
 
+## Alternatives
+
+Two other tools cover parts of the same ground, and they work well alongside this one. As of 3 December 2026, going by each project's own documentation:
+
+| | [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) (official) | [QAmcp](https://qamcp.dev) | MCP Master Tester |
+|---|---|---|---|
+| Call tools by hand | Web UI and a terminal UI | No; it points to the Inspector for this | Web UI |
+| Command line for CI | Yes, with JSON output and a strict schema check | Yes, plus a pre-commit hook | Yes, with text, JSON or GitHub annotations |
+| GitHub Action | — | Yes, fails under a score | Yes, runs every check below |
+| Sign in with OAuth | Yes | Checks the login flow | No: pass a token as a header |
+| A score out of 100 | — | Yes, from fixed weighted checks | No: findings with a severity |
+| Security checks on what tools say and return | — | Yes: hidden instructions, leaked secrets | Escapes everything a server sends; no content scanning |
+| Calls tools automatically | Only the ones you name | Read-only ones | Read-only ones, holding back any whose name says they write |
+| Size of the tool list in tokens | — | A tip, not scored | Measured, with a budget that fails CI |
+| Tool definitions linted | Schema portability (`--strict`) | Descriptions and safety labels | Spec, descriptions, look-alike tools, labels, parameters, size |
+| Changes between versions | — | Reports tool changes since the last run, can fail CI | Lockfile diff that grades each change as breaking, warning or additive |
+| Does a model pick the right tool | — | — | `eval`, with Claude, OpenAI or a compatible local model |
+| Registry entry (server.json) | — | — | `registry`, and the command clients would run |
+| Hosted test and uptime monitoring | — | Yes, with paid plans | No: everything runs on your machine or in your CI |
+
+— means the project's documentation doesn't mention it. If anything here is wrong or out of date, please [open an issue](https://github.com/simplymanas/mcp-master-tester/issues) and I'll fix it.
+
+In short: the Inspector is the reference client, with OAuth and the newest protocol features. QAmcp gives a quick score with security checks, and monitors a deployed server. MCP Master Tester is for the server you're building: the questions a model's point of view raises (how big, how clear, will it pick the right tool) and the changes a pull request makes.
+
 ## Connecting to servers
 
 | Server type | Settings |
