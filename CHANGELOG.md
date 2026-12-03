@@ -11,8 +11,13 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 - **Lint: time-sensitive tools must say how old their results are.** `lint --time-sensitive <tool>` (repeatable or comma-separated) fails unless the tool's output schema declares a source timestamp (`source_updated_at`, `updated_at`, `last_modified`, `as_of` and similar, at any depth) that is required and can't be null. MCP results carry no HTTP headers, so this is the only place a result's age can be promised. It warns when there's no fetched-at time, and gives an info finding for an unlisted tool that returns prices, statuses or stock levels. Nothing changes unless tools are listed. The GitHub Action has a matching `time-sensitive-tools` input. From a discussion among people testing agents against bad data, two of whom built this check by hand.
 
+- **eval: compare models, including OpenAI's.** `--model` can be given more than once (or comma-separated); each case runs on each model, and the report gives each pass rate and lists the cases where the models differ. A model written as `openai:<model>` is called through OpenAI's Chat Completions API, so `OPENAI_BASE_URL` can point at any compatible API. Both are graded by the same rules. Suggested by Praneeth P K, to see whether a pair like get_user and getUsers trips one model but not another.
+- **eval --with: other servers' tools as distractors.** `--with other.lock.json` adds another server's tool list (a lockfile from `snapshot`) and runs every case with and without it, so the report shows whether a larger tool list changes the model's choice. A pick of the other server's look-alike is reported under its own name and fails. Also suggested by Praneeth P K.
+- The GitHub Action takes a comma-separated `eval-model`, and new `openai-api-key` and `eval-with` inputs.
+
 ### Changed
 
+- `openai` is a third optional peer dependency, loaded only for `openai:` models; without it, eval says how to add it. The package keeps two runtime dependencies.
 - The scorecard builds commands with the same code, now in `public/registry.js`. It also fills `{placeholders}` from an argument's `variables`, so servers whose entries use them can be measured.
 - The package size budget is 92 kB and the installed-size budget 300 kB, for the December release's new commands and checks.
 

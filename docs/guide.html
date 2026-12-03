@@ -55,7 +55,12 @@
         </ul>
       </li>
       <li><a href="#diff">Breaking changes</a></li>
-      <li><a href="#evals">Tool-selection evals</a></li>
+      <li><a href="#evals">Tool-selection evals</a>
+        <ul>
+          <li><a href="#evals-compare">Compare models</a></li>
+          <li><a href="#evals-with">Add other servers' tools</a></li>
+        </ul>
+      </li>
       <li><a href="#registry">Registry entry check</a></li>
       <li><a href="#ci">GitHub Actions</a></li>
       <li><a href="#security">Security</a></li>
@@ -341,6 +346,14 @@ Tokens: 14,670 in, 930 out.</code></pre>
         <li><code>--fail-on fail|never</code> and <code>--format text|json|github</code>, as for the other commands. A bad key or model stops the run with exit code 2.</li>
       </ul>
       <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so everything else keeps two dependencies. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
+      <h3 id="evals-compare">Compare models</h3>
+      <p>A pair of look-alike tools can trip one model and not another. Give <code>--model</code> more than once, and each case runs on each model; prefix OpenAI models with <code>openai:</code>. The report gives each model's pass rate, then lists the cases where they differ and what each model called.</p>
+      <pre><code>npx -p mcp-master-tester -p @anthropic-ai/sdk -p openai mcp-master-tester eval \
+  --model claude-opus-5-5 --model openai:&lt;model&gt; -- node dist/index.js</code></pre>
+      <p>OpenAI models need <code>OPENAI_API_KEY</code> and the <code>openai</code> package, another optional dependency. They're called through the Chat Completions API, so <code>OPENAI_BASE_URL</code> can point at any compatible API, such as a local model server. <code>--effort</code> applies to Claude models only.</p>
+      <h3 id="evals-with">Add other servers' tools</h3>
+      <p>In a real agent, your tools sit next to other servers' tools, and a larger list can change the model's choice. Save another server's tool list with <code>snapshot --out other.lock.json</code>, then add it with <code>--with other.lock.json</code> (repeatable). Every case runs with and without the extra tools, and the report compares them. A pick of the other server's look-alike is reported under its own name, such as <code>other.lock.json/search</code>, and fails the case.</p>
+      <p>Each extra model or <code>--with</code> multiplies the requests, and each is billed. In the GitHub Action, set <code>eval-model</code> to a comma-separated list, <code>openai-api-key</code>, and <code>eval-with</code>.</p>
     </section>
 
     <section id="registry">

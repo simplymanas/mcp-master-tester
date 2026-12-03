@@ -21,7 +21,8 @@ import { lintTools, toolListSize, sizeLines } from './public/lint.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
 import { checkServerJson, shellLine, REGISTRY_API } from './public/registry.js';
-import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, shortText, DEFAULT_CASES, DEFAULT_MODEL, EVAL_SYSTEM } from './public/evals.js';
+import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, shortText, DEFAULT_CASES, DEFAULT_MODEL, EVAL_SYSTEM,
+  parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from './public/evals.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const SEVERITIES = ['error', 'warn', 'info'];
@@ -86,17 +87,23 @@ diff options:
                         that can fail existing callers or clients. warn: a changed description,
                         annotation or default, or a change it can't classify. info: additions.
 
-eval options (calls the Anthropic API with your key; nothing is called on the server):
+eval options (calls the model's API with your key; nothing is called on the server):
   --cases <file>        Test requests and the tool each should lead to (default ${DEFAULT_CASES}):
                         [{ "prompt": "Weather in Paris?", "expect": "get_weather", "args": { "city": "Paris" } }]
                         "expect" can be a list of acceptable tools, or null when no tool fits.
-  --model <id>          Model to test with (default: "model" in the cases file, else ${DEFAULT_MODEL})
-  --effort <level>      Effort for the model: low, medium, high, xhigh or max (default: the model's own)
+  --model <id>          Model to test with (default: "model" in the cases file, else ${DEFAULT_MODEL}).
+                        Prefix OpenAI models with "openai:". Repeat it (or comma-separate) to compare
+                        models: each case runs on each, and the report lists the cases they disagree on.
+  --with <lockfile>     Add another server's tools (a lockfile from snapshot) as distractors, as when
+                        an agent has several servers. Cases run with and without them. Repeatable.
+  --effort <level>      Effort for Claude models: low, medium, high, xhigh or max (default: the model's own)
   --pass-rate <percent> Pass when at least this share of cases pass (default 100). Models vary a
                         little from run to run, so a large suite may want 90.
   --fail-on <level>     fail (default): exit 1 below --pass-rate. never: report only.
   Needs ANTHROPIC_API_KEY and the Anthropic SDK, which is installed only for eval:
     npx -p mcp-master-tester -p @anthropic-ai/sdk mcp-master-tester eval -- node dist/index.js
+  OpenAI models need OPENAI_API_KEY and the openai package (OPENAI_BASE_URL for a compatible API):
+    npx -p mcp-master-tester -p openai mcp-master-tester eval --model openai:<model> -- node dist/index.js
 
 registry options (no server needed; reads server.json, or the published entry with --name):
   --name <name>         Check the entry published in the official MCP Registry, such as
@@ -545,13 +552,40 @@ async function pool(items, limit, work) {
   return out;
 }
 
+const OPENAI_INSTALL = 'eval with an OpenAI model needs the openai package, which is not installed with MCP Master Tester. Run it with\n'
+  + '  npx -p mcp-master-tester -p openai mcp-master-tester eval --model openai:<model> ...\n'
+  + 'or add it to your project: npm install --save-dev openai';
+
+// openai is an optional peer dependency too: only eval with an "openai:" model needs it.
+async function loadOpenAI() {
+  try {
+    return (await import('openai')).default;
+  } catch (err) {
+    if (err.code === 'ERR_MODULE_NOT_FOUND' && /'openai'|openai/.test(err.message)) throw new FatalError(OPENAI_INSTALL);
+    throw err;
+  }
+}
+
+// Turns an API error into a result for one case, or a fatal message that stops the whole eval (a bad key
+// or model fails every case the same way, so it's said once).
+function apiFailure(SDK, err, { name, keyVar, model, file }) {
+  if (err instanceof SDK.AuthenticationError || err instanceof SDK.PermissionDeniedError) return { fatal: `the ${name} API refused the key (${err.status}). Set ${keyVar} to a valid key.` };
+  if (err instanceof SDK.NotFoundError) return { fatal: `model "${model}" was not found (404). Check --model or "model" in ${file}.` };
+  if (err instanceof SDK.BadRequestError) return { msg: `the API rejected the request: ${err.message}` };
+  if (err instanceof SDK.APIConnectionError) return { msg: `could not reach the ${name} API: ${err.message}` };
+  if (err instanceof SDK.APIError) return { msg: `${name} API error${err.status ? ` ${err.status}` : ''}: ${err.message}` };
+  const hint = process.env[keyVar] ? '' : ` Set ${keyVar} to an ${name} API key.`;
+  return { fatal: `could not call the ${name} API: ${String(err.message).replace(/\.?$/, '.')}${hint}` };
+}
+
 const runEval = (argv) => runCommand('eval', argv, {
   failLevels: ['fail', 'never'],
   options: {
     cases: { type: 'string', default: DEFAULT_CASES },
-    model: { type: 'string' },
+    model: { type: 'string', multiple: true, default: [] },
     effort: { type: 'string' },
     'pass-rate': { type: 'string', default: '100' },
+    with: { type: 'string', multiple: true, default: [] },
   },
 }, async ({ values, config, failOn, format, timeout }) => {
   const file = values.cases;
@@ -561,91 +595,158 @@ const runEval = (argv) => runCommand('eval', argv, {
   const required = Number(values['pass-rate']);
   if (!Number.isFinite(required) || required < 0 || required > 100) throw new UsageError(`--pass-rate must be a percentage from 0 to 100 (got "${values['pass-rate']}")`);
   if (values.effort !== undefined && !EFFORTS.includes(values.effort)) throw new UsageError(`--effort must be ${EFFORTS.join(', ')} (got "${values.effort}")`);
-  const model = values.model ?? suite.model ?? DEFAULT_MODEL;
-  const Anthropic = await loadAnthropic();
-  const anthropic = new Anthropic();
+  let models;
+  try {
+    const given = values.model.flatMap((m) => m.split(',')).map((m) => m.trim()).filter(Boolean);
+    models = [...new Map((given.length ? given : [suite.model ?? DEFAULT_MODEL]).map((m) => parseModel(m)).map((m) => [m.label, m])).values()];
+  } catch (err) { throw new UsageError(`--model: ${err.message}`); }
+  // Other servers' tools, from their lockfiles, added as distractors.
+  const extra = [];
+  for (const lockFile of values.with) {
+    if (!existsSync(lockFile)) throw new UsageError(`--with: no lockfile at ${lockFile}. Make one with: mcp-master-tester snapshot --out ${lockFile} -- <the other server>`);
+    let lock;
+    try { lock = parseLockfile(readFileSync(lockFile, 'utf8')); } catch (err) { throw new UsageError(`--with ${lockFile}: ${err.message}`); }
+    extra.push(...lockfileTools(lock, lockFile.split(/[\\/]/).pop()));
+  }
+  const clients = {};
+  if (models.some((m) => m.provider === 'anthropic')) { const Anthropic = await loadAnthropic(); clients.anthropic = { SDK: Anthropic, client: new Anthropic() }; }
+  if (models.some((m) => m.provider === 'openai')) {
+    const OpenAI = await loadOpenAI();
+    let client;
+    try { client = new OpenAI(); } catch (err) { throw new FatalError(`could not set up the OpenAI client: ${err.message}`); }
+    clients.openai = { SDK: OpenAI, client };
+  }
   const { cases } = suite;
 
   return withServer(config, timeout, async ({ tools, server }) => {
     const unknown = unknownTools(cases, tools);
     if (unknown.length) throw new UsageError(`${file}: the server has no tool named ${unknown.map((n) => `"${n}"`).join(', ')}. It has: ${tools.map((t) => t.name).join(', ') || 'no tools'}.`);
     if (!tools.length) throw new UsageError('The server lists no tools, so there is nothing to choose from.');
-    const api = toApiTools(tools);
-    const tokens = { input: 0, output: 0 };
+    // Each run is one model with one tool list: the server's own, and with --with, also the server's
+    // plus the other servers', so the report shows what the extra tools cost.
+    const toolsets = [{ extra: 0, api: toApiTools(tools) }];
+    if (extra.length) toolsets.push({ extra: extra.length, api: toApiTools([...tools, ...extra]) });
+    const runs = models.flatMap((m) => toolsets.map((ts) => ({
+      ...m, extra: ts.extra, api: ts.api,
+      name: `${m.label}${ts.extra ? ` + ${plural(ts.extra, 'tool')} from ${values.with.join(', ')}` : ''}`,
+      tokens: { input: 0, output: 0 },
+    })));
     let fatal = null;
 
-    // One request per case. Only the request is sent: no tool runs, on the server or anywhere else.
-    const ask = async (c) => {
+    // One request per case and run. Only the request is sent: no tool runs, on the server or anywhere else.
+    const ask = async ({ run, c }) => {
       if (fatal) return { status: 'error', chose: null, args: null, msg: 'not run' };
+      const { SDK, client } = clients[run.provider];
       try {
-        const response = await anthropic.messages.create({
-          model,
+        if (run.provider === 'openai') {
+          const response = await client.chat.completions.create({
+            model: run.model,
+            messages: [{ role: 'system', content: EVAL_SYSTEM }, { role: 'user', content: c.prompt }],
+            tools: toOpenAITools(run.api.tools),
+            tool_choice: 'auto',
+            parallel_tool_calls: false,
+          });
+          run.tokens.input += response.usage?.prompt_tokens ?? 0;
+          run.tokens.output += response.usage?.completion_tokens ?? 0;
+          return judgeCase(c, fromOpenAI(response), run.api.fromApi);
+        }
+        const response = await client.messages.create({
+          model: run.model,
           max_tokens: 16000,
           system: EVAL_SYSTEM,
-          tools: api.tools,
+          tools: run.api.tools,
           // "auto": the model may also answer without a tool, which is what null cases test.
           tool_choice: { type: 'auto', disable_parallel_tool_use: true },
           messages: [{ role: 'user', content: c.prompt }],
           ...(values.effort ? { output_config: { effort: values.effort } } : {}),
         });
-        tokens.input += response.usage?.input_tokens ?? 0;
-        tokens.output += response.usage?.output_tokens ?? 0;
-        return judgeCase(c, response, api.fromApi);
+        run.tokens.input += response.usage?.input_tokens ?? 0;
+        run.tokens.output += response.usage?.output_tokens ?? 0;
+        return judgeCase(c, response, run.api.fromApi);
       } catch (err) {
-        // A bad key or model fails every case the same way, so stop and say it once.
-        if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
-          fatal = `the Anthropic API refused the key (${err.status}). Set ANTHROPIC_API_KEY to a valid key.`;
-        } else if (err instanceof Anthropic.NotFoundError) {
-          fatal = `model "${model}" was not found (404). Check --model or "model" in ${file}.`;
-        } else if (err instanceof Anthropic.BadRequestError) {
-          return { status: 'error', chose: null, args: null, msg: `the API rejected the request: ${err.message}` };
-        } else if (err instanceof Anthropic.APIConnectionError) {
-          return { status: 'error', chose: null, args: null, msg: `could not reach the Anthropic API: ${err.message}` };
-        } else if (err instanceof Anthropic.APIError) {
-          return { status: 'error', chose: null, args: null, msg: `Anthropic API error${err.status ? ` ${err.status}` : ''}: ${err.message}` };
-        } else {
-          // Not an API answer: usually no credentials at all, which fails every case the same way.
-          const hint = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? '' : ' Set ANTHROPIC_API_KEY to an Anthropic API key.';
-          fatal = `could not call the Anthropic API: ${err.message.replace(/\.?$/, ".")}${hint}`;
-        }
-        return { status: 'error', chose: null, args: null, msg: fatal };
+        const f = run.provider === 'openai'
+          ? apiFailure(SDK, err, { name: 'OpenAI', keyVar: 'OPENAI_API_KEY', model: run.model, file })
+          : apiFailure(SDK, err, { name: 'Anthropic', keyVar: 'ANTHROPIC_API_KEY', model: run.model, file });
+        if (f.fatal) fatal = f.fatal;
+        return { status: 'error', chose: null, args: null, msg: f.fatal ?? f.msg };
       }
     };
 
+    const multi = runs.length > 1;
     if (format === 'text') {
       console.log(header('eval', server, tools.length, config));
-      console.log(`Model: ${model}${values.effort ? ` (effort ${values.effort})` : ''} · ${plural(cases.length, 'case')} from ${file}\n`);
+      console.log(`Model${models.length > 1 ? 's' : ''}: ${models.map((m) => m.label).join(', ')}${values.effort ? ` (effort ${values.effort})` : ''} · ${plural(cases.length, 'case')} from ${file}${multi ? ` · ${plural(runs.length * cases.length, 'request')}` : ''}\n`);
     }
-    const results = await pool(cases, 4, ask);
+    const jobs = runs.flatMap((run) => cases.map((c) => ({ run, c })));
+    const flat = await pool(jobs, 4, ask);
     if (fatal) throw new FatalError(fatal);
-
-    const counts = countEval(results);
-    const rate = passRate(counts);
-    const failed = failOn !== 'never' && rate < required;
-    const mixed = mixUps(cases, results);
+    runs.forEach((run, r) => {
+      run.results = flat.slice(r * cases.length, (r + 1) * cases.length);
+      run.counts = countEval(run.results);
+      run.rate = passRate(run.counts);
+      run.mixed = mixUps(cases, run.results);
+      run.failed = run.rate < required;
+    });
+    const failed = failOn !== 'never' && runs.some((run) => run.failed);
+    const diffs = multi ? differences(runs) : [];
+    const resultJson = (run) => run.results.map((r, i) => ({ name: cases[i].name, prompt: cases[i].prompt, expect: cases[i].expect, status: r.status, chose: r.chose, args: r.args, msg: r.msg }));
 
     if (format === 'json') {
-      console.log(JSON.stringify({
-        server: serverJson(server), transport: config.transport, model, effort: values.effort ?? null, casesFile: file,
-        tools: tools.length, counts, passRate: rate, required, failOn, passed: !failed, tokens, mixUps: mixed,
-        results: results.map((r, i) => ({ name: cases[i].name, prompt: cases[i].prompt, expect: cases[i].expect, status: r.status, chose: r.chose, args: r.args, msg: r.msg })),
-      }, null, 2));
+      const base = { server: serverJson(server), transport: config.transport, effort: values.effort ?? null, casesFile: file, tools: tools.length, required, failOn, passed: !failed };
+      if (!multi) {
+        const run = runs[0];
+        console.log(JSON.stringify({ ...base, model: run.label, counts: run.counts, passRate: run.rate, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) }, null, 2));
+      } else {
+        console.log(JSON.stringify({ ...base, with: values.with,
+          runs: runs.map((run) => ({ model: run.label, provider: run.provider, extraTools: run.extra, counts: run.counts, passRate: run.rate, passed: !run.failed, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) })),
+          differences: diffs.map((d) => ({ prompt: cases[d.i].prompt, expect: cases[d.i].expect, results: d.results.map((r, k) => ({ run: runs[k].name, ...r })) })),
+        }, null, 2));
+      }
     } else if (format === 'github') {
-      results.forEach((r, i) => {
-        if (r.status !== 'pass') console.log(ghAnnotation('error', `MCP eval: ${caseLabel(cases[i])}`, `"${shortText(cases[i].prompt)}": ${r.msg}`));
-      });
-      for (const m of mixed) console.log(ghAnnotation('warning', 'MCP eval: mixed up', `${m.pair} (${plural(m.n, 'case')})`));
-      console.log(`MCP eval: ${evalSummary(counts, rate)}; needs ${required}%. Model: ${model}. Failing on: ${failOn}.`);
+      for (const run of runs) {
+        const prefix = multi ? `${run.name}: ` : '';
+        run.results.forEach((r, i) => {
+          if (r.status !== 'pass') console.log(ghAnnotation('error', `MCP eval: ${prefix}${caseLabel(cases[i])}`, `"${shortText(cases[i].prompt)}": ${r.msg}`));
+        });
+        for (const m of run.mixed) console.log(ghAnnotation('warning', `MCP eval: ${prefix}mixed up`, `${m.pair} (${plural(m.n, 'case')})`));
+      }
+      for (const run of runs) console.log(`MCP eval: ${evalSummary(run.counts, run.rate)}; needs ${required}%. Model: ${run.name}.${multi ? '' : ` Failing on: ${failOn}.`}`);
+      if (multi) console.log(`MCP eval: ${diffs.length ? `${plural(diffs.length, 'case')} differ between runs.` : 'every run gave the same results.'} Failing on: ${failOn}.`);
     } else {
       const width = Math.min(30, Math.max(0, ...cases.map((c) => caseLabel(c).length)));
-      results.forEach((r, i) => {
-        const c = cases[i];
-        console.log(`  ${EVAL_LABEL[r.status]}  ${caseLabel(c).padEnd(width)}  ${shortText(c.prompt, 60)}`);
-        if (r.status !== 'pass') console.log(`         ${' '.repeat(width)}  ${paint('2', '→')} ${r.msg}`);
-      });
-      console.log(`\n${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${evalSummary(counts, rate)}; needs ${required}%. Failing on: ${failOn}.`);
-      if (mixed.length) console.log(`Mixed up: ${mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}. Clearer descriptions usually fix this.`);
-      console.log(paint('2', `Tokens: ${tokens.input.toLocaleString('en-US')} in, ${tokens.output.toLocaleString('en-US')} out.`));
+      for (const run of runs) {
+        if (multi) console.log(paint('1', `${run.name}`));
+        run.results.forEach((r, i) => {
+          const c = cases[i];
+          console.log(`  ${EVAL_LABEL[r.status]}  ${caseLabel(c).padEnd(width)}  ${shortText(c.prompt, 60)}`);
+          if (r.status !== 'pass') console.log(`         ${' '.repeat(width)}  ${paint('2', '→')} ${r.msg}`);
+        });
+        if (multi) {
+          console.log(`  ${evalSummary(run.counts, run.rate)}.${run.mixed.length ? ` Mixed up: ${run.mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}.` : ''}`);
+          console.log(paint('2', `  Tokens: ${run.tokens.input.toLocaleString('en-US')} in, ${run.tokens.output.toLocaleString('en-US')} out.\n`));
+        }
+      }
+      if (!multi) {
+        const run = runs[0];
+        console.log(`\n${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${evalSummary(run.counts, run.rate)}; needs ${required}%. Failing on: ${failOn}.`);
+        if (run.mixed.length) console.log(`Mixed up: ${run.mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}. Clearer descriptions usually fix this.`);
+        console.log(paint('2', `Tokens: ${run.tokens.input.toLocaleString('en-US')} in, ${run.tokens.output.toLocaleString('en-US')} out.`));
+      } else {
+        console.log('Compared:');
+        const w = Math.max(...runs.map((run) => run.name.length));
+        for (const run of runs) console.log(`  ${run.name.padEnd(w)}  ${run.counts.pass} of ${cases.length} passed (${run.rate}%)`);
+        if (diffs.length) {
+          console.log(`\nDifferent results on ${plural(diffs.length, 'case')}:`);
+          for (const d of diffs) {
+            console.log(`  ${caseLabel(cases[d.i]).padEnd(width)}  ${shortText(cases[d.i].prompt, 60)}`);
+            d.results.forEach((r, k) => console.log(`  ${' '.repeat(width)}    ${runs[k].name}: ${r.status === 'pass' ? 'pass' : r.chose ? `called "${r.chose}"` : r.status === 'error' ? 'error' : 'no tool'}`));
+          }
+        } else {
+          console.log('\nEvery run gave the same results.');
+        }
+        const below = runs.filter((run) => run.failed).map((run) => run.name);
+        console.log(`\n${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${below.length ? `below ${required}%: ${below.join('; ')}` : `every run reached ${required}%`}. Failing on: ${failOn}.`);
+      }
     }
     return failed ? 1 : 0;
   });

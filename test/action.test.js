@@ -48,6 +48,10 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TOKENIZER: 'estimate' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'the default adds no flag');
   assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_TOKENIZER: 'tiktoken' }), /tokenizer must be estimate, o200k/);
+  const ev = planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'eval', MMT_OPENAI_API_KEY: 'sk-o', MMT_EVAL_MODEL: 'claude-opus-5-5, openai:gpt-test', MMT_EVAL_WITH: 'a.lock.json' })[0];
+  assert.deepEqual(ev.argv.slice(ev.argv.indexOf('--model'), ev.argv.indexOf('--')), ['--model', 'claude-opus-5-5', '--model', 'openai:gpt-test', '--with', 'a.lock.json']);
+  assert.equal(ev.env.OPENAI_API_KEY, 'sk-o');
+  assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'eval' }), /eval needs anthropic-api-key \(or openai-api-key/);
   assert.deepEqual(planRuns({ MMT_CHECKS: 'registry' }).map((r) => r.argv), [['registry', 'server.json', '--format', 'github', '--fail-on', 'error']], 'registry needs no server');
   assert.deepEqual(planRuns({ MMT_CHECKS: 'registry', MMT_SERVER_JSON: 'mcp/server.json', MMT_REGISTRY_FAIL_ON: 'warn', MMT_REGISTRY_START: 'true' })[0].argv,
     ['registry', 'mcp/server.json', '--format', 'github', '--fail-on', 'warn', '--start']);

@@ -42,10 +42,11 @@ export function planRuns(env, { exists = existsSync } = {}) {
   const lockfile = get('LOCKFILE') || 'mcp-tools.lock.json';
   const cases = get('EVAL_CASES') || 'mcp-evals.json';
   const apiKey = get('ANTHROPIC_API_KEY');
+  const openaiKey = get('OPENAI_API_KEY');
   // Left empty: lint and smoke, diff once a lockfile has been committed, and eval once there is a
-  // cases file and a key (eval calls the Anthropic API, which costs money, so it needs both).
-  const wanted = checks.length ? checks : ['lint', 'smoke', ...(exists(lockfile) ? ['diff'] : []), ...(apiKey && exists(cases) ? ['eval'] : [])];
-  if (wanted.includes('eval') && !apiKey) throw new InputError('eval needs anthropic-api-key, for example: anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}');
+  // cases file and a key (eval calls a model API, which costs money, so it needs both).
+  const wanted = checks.length ? checks : ['lint', 'smoke', ...(exists(lockfile) ? ['diff'] : []), ...((apiKey || openaiKey) && exists(cases) ? ['eval'] : [])];
+  if (wanted.includes('eval') && !apiKey && !openaiKey) throw new InputError('eval needs anthropic-api-key (or openai-api-key for openai: models), for example: anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}');
 
   const command = get('COMMAND');
   const url = get('URL');
@@ -93,10 +94,11 @@ export function planRuns(env, { exists = existsSync } = {}) {
   if (wanted.includes('diff')) runs.push({ check: 'diff', argv: ['diff', ...common, '--lock', lockfile, '--fail-on', oneOf('DIFF_FAIL_ON', DIFF_FAIL, 'breaking'), ...tail([])] });
   if (wanted.includes('eval')) {
     const opts = ['--cases', cases, '--fail-on', oneOf('EVAL_FAIL_ON', EVAL_FAIL, 'fail'), '--pass-rate', get('EVAL_PASS_RATE') || '100'];
-    if (get('EVAL_MODEL')) opts.push('--model', get('EVAL_MODEL'));
+    for (const m of items('EVAL_MODEL')) opts.push('--model', m);
     if (get('EVAL_EFFORT')) opts.push('--effort', get('EVAL_EFFORT'));
-    // The key goes to the eval run only, as the variable the Anthropic SDK reads.
-    runs.push({ check: 'eval', argv: ['eval', ...common, ...tail(opts)], env: { ANTHROPIC_API_KEY: apiKey } });
+    for (const f of items('EVAL_WITH')) opts.push('--with', f);
+    // The keys go to the eval run only, as the variables the SDKs read.
+    runs.push({ check: 'eval', argv: ['eval', ...common, ...tail(opts)], env: { ANTHROPIC_API_KEY: apiKey, ...(openaiKey ? { OPENAI_API_KEY: openaiKey } : {}) } });
   }
   if (wanted.includes('registry')) {
     const opts = ['--fail-on', oneOf('REGISTRY_FAIL_ON', LINT_FAIL, 'error'), ...(bool('REGISTRY_START') ? ['--start'] : [])];

@@ -32,10 +32,10 @@ test('runtime dependencies stay at the MCP SDK and Express', () => {
 
 // eval calls the Anthropic API through its SDK. It is an optional peer: npm doesn't install it, so
 // everyone who never runs eval still gets two dependencies. cli.js loads it only inside eval.
-test('the only peer dependencies are the Anthropic SDK and gpt-tokenizer, and both are optional', () => {
-  assert.deepEqual(Object.keys(pkg.peerDependencies ?? {}), ['@anthropic-ai/sdk', 'gpt-tokenizer']);
+test('the only peer dependencies are the Anthropic SDK, gpt-tokenizer and openai, all optional', () => {
+  assert.deepEqual(Object.keys(pkg.peerDependencies ?? {}), ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']);
   const cli = readFileSync(path.join(root, 'cli.js'), 'utf8');
-  for (const name of ['@anthropic-ai/sdk', 'gpt-tokenizer']) {
+  for (const name of ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']) {
     assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true, `${name}: without optional, npm 7+ installs peers automatically`);
     assert.doesNotMatch(cli, new RegExp(`^import .*${name.replace(/[/.]/g, '\\$&')}`, 'm'), `${name}: a static import would break every command for users without it`);
   }
