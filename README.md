@@ -259,7 +259,7 @@ npx mcp-master-tester lint --max-tokens 6000 --max-tool-tokens 800 -- node dist/
   error  search_mail  all 14 tool definitions add up to ~6,420 tokens, over the budget of 6,000; largest: search_mail ~910, …
 ```
 
-The summary under the findings says where the size comes from (descriptions, input schemas, output schemas) and names the largest tools, so you know what to trim first. In the GitHub Action, set `max-tokens` and `max-tool-tokens`.
+The summary under the findings says where the size comes from (descriptions, input schemas, output schemas) and names the largest tools, so you know what to trim first. In the GitHub Action, set `max-tokens` and `max-tool-tokens`. Ways to get under a budget, and what each costs, are in [Shrinking an MCP tool list](https://simplymanas.github.io/mcp-master-tester/shrink-tool-list.html).
 
 By default tokens are estimated as the characters of each tool definition, as compact JSON, divided by four. Real tokenizers usually count somewhat fewer: about 13% fewer across the servers in the [survey](https://simplymanas.github.io/mcp-master-tester/survey.html). For exact counts, use `--tokenizer o200k` (OpenAI's tokenizer, the one the monthly [scorecard](https://simplymanas.github.io/mcp-master-tester/scorecard.html) counts with, so the two agree). It needs the `gpt-tokenizer` package, which isn't installed with MCP Master Tester:
 

@@ -14,15 +14,17 @@ export const REASONS = {
   setup: 'needs a setting the registry entry has no value for',
   key: 'needs a key or sign-in',
   timeout: 'no answer within 3 minutes',
-  exited: "didn't start with the command in its registry entry",
+  // Neutral on purpose: a server that exits may need a key or setting its entry doesn't declare, or
+  // another operating system, as often as its entry gives a wrong command.
+  exited: "exited before listing its tools, started the way its registry entry says",
   stopped: 'stopped before listing its tools, with no key or setting given',
   refused: 'refused the connection',
   error: 'failed to list its tools',
   missing: 'no result from the scan',
 };
 
-// Why a server wasn't measured. "exited" blames the registry entry, so it applies only to servers
-// that have one; a survey server with no entry that exits most likely wanted a key.
+// Why a server wasn't measured. "exited" names the registry entry, so it applies only to servers that
+// have one; a survey server with no entry that exits most likely wanted a key.
 export function notMeasuredReason(r) {
   if (r.needs?.length && r.reason !== 'setup') return `needs ${r.needs.join(', ')}`;
   if (r.reason === 'exited' && !r.registryName) return REASONS.stopped;
@@ -183,7 +185,7 @@ ${table}
   </div>
 ${notMeasured.length ? `
   <h2 id="not-measured">Not measured this month</h2>
-  <p>${plural(notMeasured.length, 'server')} couldn't be listed. Most servers that need a key still list their tools without one; these didn't${notMeasured.some((r) => r.reason === 'exited' && r.registryName) ? ", or their registry entry doesn't give a command that starts them" : ''}.</p>
+  <p>${plural(notMeasured.length, 'server')} couldn't be listed. Most servers that need a key still list their tools without one; these didn't${notMeasured.some((r) => r.reason === 'exited' && r.registryName) ? '. A server that exits may need a key or setting its registry entry doesn\'t declare, or a different operating system, and some registry entries give a command that doesn\'t start the server' : ''}.</p>
   <ul>
 ${failed}
   </ul>
