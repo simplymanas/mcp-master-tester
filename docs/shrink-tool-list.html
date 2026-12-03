@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>Shrinking an MCP tool list · MCP Master Tester</title>
+  <meta name="description" content="An MCP server's tool list goes to the model on every request. Ways to make it smaller, what each one costs, and how to check the model still picks the right tool.">
+  <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/shrink-tool-list.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Shrinking an MCP tool list">
+  <meta property="og:description" content="Ways to make an MCP server's tool list smaller, what each one costs, and how to check the model still picks the right tool.">
+  <meta property="og:url" content="https://simplymanas.github.io/mcp-master-tester/shrink-tool-list.html">
+  <meta property="og:image" content="https://simplymanas.github.io/mcp-master-tester/screenshot-lint.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M8 1l7 7-7 7-7-7z%27 fill=%27%234f9cf9%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l7 7-7 7-7-7z"/></svg>MCP Master Tester</a>
+    <nav class="site-nav" aria-label="Site">
+      <a href="./" class="hide-sm">Home</a>
+      <a href="guide.html">Docs</a>
+      <a href="survey.html" class="hide-sm">Survey</a>
+      <a href="scorecard.html">Scorecard</a>
+      <a href="https://github.com/simplymanas/mcp-master-tester" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap article">
+  <p class="kicker">Guide</p>
+  <h1>Shrinking an MCP tool list</h1>
+  <p class="lede">Most clients send a server's whole tool list to the model with every request. A large list costs tokens on every turn, takes room the conversation could use, and gives the model more tools to choose between. These are the ways to make it smaller, what each one costs, and how to check that the model still picks the right tool afterwards.</p>
+
+  <p>The suggestions come from server authors and agent builders who replied to the <a href="survey.html">survey</a> of 28 popular servers, on r/mcp and LinkedIn. The numbers are from the survey and the monthly <a href="scorecard.html">scorecard</a>, counted with OpenAI's o200k tokenizer.</p>
+
+  <h2 id="measure">First, measure</h2>
+  <p>Lint prints the size of a tool list, where it comes from, and the largest tools:</p>
+  <pre><code>npx -p mcp-master-tester -p gpt-tokenizer mcp-master-tester lint --tokenizer o200k -- node dist/index.js</code></pre>
+  <pre><code>Tool list: 22,019 o200k tokens (descriptions 4,453, input schemas 8,019, output schemas 8,062, other 1,485)
+Largest: firecrawl_search 2,355, firecrawl_research_lookup_protein 2,126, firecrawl_scrape 1,804, ...
+Parameters: 118 of 171 have no description</code></pre>
+  <p>That's Firecrawl's server in the survey, the largest of the 28. The split matters more than the total: here the schemas, not the descriptions, carry most of the weight, so rewriting descriptions alone would save little. Without <code>--tokenizer o200k</code>, lint estimates characters divided by four, which comes out about 13% high.</p>
+
+  <h2 id="budget">Set a budget, so growth is a decision</h2>
+  <p>One server author with about 80 tools said the change that helped most was a test that fails when the tool list grows past a budget, "so every new tool is a decision". Lint does this in CI:</p>
+  <pre><code>npx mcp-master-tester lint --max-tokens 6000 --max-tool-tokens 800 -- node dist/index.js</code></pre>
+  <p><strong>When it fits:</strong> always; it's the only item here that keeps a list small after you've trimmed it. <strong>Cost:</strong> a number to choose, and a failing build when someone adds a tool without trimming another. See <a href="guide.html#lint-budget">Token budget</a>.</p>
+
+  <h2 id="trim">Trim what each tool sends</h2>
+  <h3>Descriptions</h3>
+  <p>A description is read on every request, so it should say what the tool does, what it returns, and when to use another tool instead, and nothing else. Usage guides, long examples and changelogs belong in docs. Keep the "use X instead when..." lines: they cost a few tokens and prevent wrong picks between similar tools. Lint warns on a description over about 500 tokens.</p>
+  <h3>Indentation</h3>
+  <p>A description written as an indented multi-line string in Python or a template literal in TypeScript keeps its indentation, and every space is sent. In one server in the survey, indentation was about a quarter of the whole tool list. Dedent the string (<code>inspect.cleandoc</code> or <code>textwrap.dedent</code> in Python, or trim each line). Lint flags it.</p>
+  <h3>Repeated parameter descriptions</h3>
+  <p>The same long parameter description pasted into many tools is sent once per tool. Say it in full once, in the tool where it matters most, and keep the other copies to a short line. Lint flags a description of about 20 tokens or more repeated in three or more tools.</p>
+  <h3>Output schemas</h3>
+  <p>Output schemas were the largest single part of Firecrawl's list: 8,062 of its 22,019 tokens. They let a client check results and let a model read structured fields, but not every client passes them to the model, so their cost depends on who's calling. Keep them where the structure matters, and keep them tight: describe the fields a caller uses, not every field the backend returns. The scorecard shows each server's count with and without them.</p>
+  <h3>Don't trim parameter descriptions to nothing</h3>
+  <p>The opposite problem is common too: in the survey, 274 of 1,170 parameters had no description, so the model saw only a name. A short description of what a parameter accepts, with an example value, is some of the best value per token in a tool list.</p>
+
+  <h2 id="fewer">Send fewer tools</h2>
+  <h3>Options on the server</h3>
+  <p>Several servers can expose a subset of their tools through options: read-only modes, or groups of tools to turn on. If you run a large server, check its options before anything else; it's free. If you build one, offering groups of tools lets users pay only for what they use. <strong>Cost:</strong> users must know the options exist, and the defaults are what most people get.</p>
+  <h3>Load tools on demand</h3>
+  <p>A server can start with a few discovery tools and turn on groups of tools when asked, then tell the client with <code>notifications/tools/list_changed</code>. GitHub's MCP server does this with its dynamic toolsets. <strong>When it fits:</strong> large servers whose tools fall into clear groups. <strong>Cost:</strong> it only helps with clients that re-read the tool list when notified, and the model needs an extra step to turn a group on.</p>
+  <h3>"List more" and "run one"</h3>
+  <p>One author moved about 20 rarely used tools behind a pair of tools: one that lists them, and one that runs any of them by name. It works with every client, since the tool list itself doesn't change. <strong>Cost:</strong> the model calls a generic runner instead of a tool with its own schema, so it gets less help with the arguments, and the server has to check them itself. Keep the frequently used tools as real tools.</p>
+  <h3>Per-agent allowlists</h3>
+  <p>In a system with several agents, each agent can get only the tools its job needs, so a large server rides along on the one agent that uses it. One team sets up each agent by describing its job to an orchestrator, which proposes the tool list, then edits the list by hand. Tasks move between agents by explicit delegation. A useful side effect: a tool a server adds in an update stays off until someone adds it to an agent. <strong>Cost:</strong> the work moves to routing, and lists have to be kept up to date. To notice a server's new tools, run <a href="guide.html#diff-upstream"><code>diff</code> on a schedule</a> against it.</p>
+
+  <h2 id="caching">What prompt caching does and doesn't fix</h2>
+  <p>The tool list sits at the start of every request, so prompt caching applies to it, and cached tokens are billed at a fraction of the price. That makes a large list cheaper. It doesn't make it smaller: the list still takes the same room in the model's context, and the model still chooses among the same number of tools. Caching helps the bill; only the steps above help the context and the choice.</p>
+
+  <h2 id="check">Check the model still picks the right tool</h2>
+  <p>Trimming can go too far. A description that lost its "use X instead" line, or two tools merged into one, can change which tool the model picks. Before and after a change, run <a href="guide.html#evals">tool-selection evals</a>: a list of requests a user might make and the tool each should lead to.</p>
+  <pre><code>npx -p mcp-master-tester -p @anthropic-ai/sdk mcp-master-tester eval -- node dist/index.js</code></pre>
+  <p>It tells you whether the smaller list still gets the same answers, and which tools the model mixes up.</p>
+
+  <div class="note">
+    <p>I make MCP Master Tester, the tool these commands come from. If you shrink a tool list another way, or one of these doesn't work for you, please <a href="https://github.com/simplymanas/mcp-master-tester/issues" target="_blank" rel="noopener">open an issue</a> and I'll add it.</p>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <span>MCP Master Tester · MIT licence · by <a href="https://github.com/simplymanas" target="_blank" rel="noopener">@simplymanas</a></span>
+    <nav aria-label="Footer">
+      <a href="./">Home</a>
+      <a href="guide.html">Docs</a>
+      <a href="https://github.com/simplymanas/mcp-master-tester" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://www.npmjs.com/package/mcp-master-tester" target="_blank" rel="noopener">npm</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
