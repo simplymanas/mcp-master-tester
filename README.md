@@ -269,6 +269,22 @@ npx -p mcp-master-tester -p gpt-tokenizer mcp-master-tester lint --tokenizer o20
 
 Or add it to your project with `npm install --save-dev gpt-tokenizer`. In the GitHub Action, set `tokenizer: o200k` and the action installs it. Anthropic doesn't publish a tokenizer for current Claude models, so Claude's count will differ a little from either.
 
+### Time-sensitive tools
+
+A price, a stock level or an order status goes stale, and an agent can't tell a result from an hour ago from one fetched now unless the result says so. MCP results carry no HTTP headers, so the time has to be in the result, and only the output schema can promise it's there. List your time-sensitive tools, and lint fails unless each one's output schema has a source timestamp that's required and can't be null:
+
+```bash
+npx mcp-master-tester lint --time-sensitive get_price,get_stock -- node dist/index.js
+```
+
+```text
+  error  get_price  output field "as_of" can be null, so a result without its source time still passes — make it required and non-null, and have the tool fail rather than leave it out
+  warn   get_price  outputSchema has no fetched-at time (such as "fetched_at"), so a cached copy can't be told from a fresh read
+  info   get_quote  returns "price", which usually goes stale, but isn't listed as time-sensitive; ...
+```
+
+A source timestamp is a field such as `source_updated_at`, `updated_at`, `last_modified` or `as_of`, at any depth. A tool you didn't list but that returns prices, statuses or stock levels gets an info finding, since an unlisted tool is treated as timeless. In the GitHub Action, set `time-sensitive-tools`.
+
 ## Smoke test in CI
 
 A smoke test answers a different question from lint: not "are the tool definitions good?" but "do the tools actually work?". The command calls each read-only tool once and fails if one doesn't answer properly.

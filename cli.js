@@ -60,6 +60,9 @@ lint options:
   --tokenizer <name>    How to count tokens for the size and the budgets: estimate (default,
                         characters of compact JSON / 4) or o200k (OpenAI's tokenizer, exact;
                         needs the gpt-tokenizer package, see the README)
+  --time-sensitive <tool>  A tool whose results go stale, such as prices, stock or statuses
+                        (repeatable, or comma-separated). Its outputSchema must declare a required,
+                        non-null source timestamp, so a stale result can't look current.
 
 smoke options:
   --all                 Also run tools that aren't clearly read-only. They may change data.
@@ -283,6 +286,7 @@ const runLint = (argv) => runCommand('lint', argv, {
     'max-tokens': { type: 'string' },
     'max-tool-tokens': { type: 'string' },
     tokenizer: { type: 'string', default: 'estimate' },
+    'time-sensitive': { type: 'string', multiple: true, default: [] },
   },
 }, async ({ values, config, failOn, format, timeout }) => {
   if (!TOKENIZERS.includes(values.tokenizer)) throw new UsageError(`--tokenizer must be one of ${TOKENIZERS.join(', ')} (got "${values.tokenizer}")`);
@@ -295,7 +299,8 @@ const runLint = (argv) => runCommand('lint', argv, {
   }
   const tokenizer = values.tokenizer === 'o200k' ? await loadO200k() : undefined;
   const { tools, server, hasTools } = await withServer(config, timeout, (s) => s);
-  const findings = lintTools(tools, {}, { ...budget, tokenizer });
+  const timeSensitive = [...new Set(values['time-sensitive'].flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean))];
+  const findings = lintTools(tools, {}, { ...budget, tokenizer, timeSensitive });
   const size = toolListSize(tools, tokenizer);
   const lines = sizeLines(size);
   const counts = { error: 0, warn: 0, info: 0 };
@@ -305,7 +310,7 @@ const runLint = (argv) => runCommand('lint', argv, {
 
   if (format === 'json') {
     console.log(JSON.stringify({ server: serverJson(server), transport: config.transport, tools: tools.length, counts, failOn, passed: !failed,
-      size, ...(Object.keys(budget).length ? { budget } : {}), findings }, null, 2));
+      size, ...(Object.keys(budget).length ? { budget } : {}), ...(timeSensitive.length ? { timeSensitive } : {}), findings }, null, 2));
   } else if (format === 'github') {
     const kind = { error: 'error', warn: 'warning', info: 'notice' };
     for (const f of findings) console.log(ghAnnotation(kind[f.sev], `MCP lint: ${f.target}`, f.msg));

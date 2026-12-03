@@ -25,6 +25,8 @@ export const approxTokens = (chars) => Math.round(chars / 4).toLocaleString('en-
  *   maxTokens:     the whole tool list (replaces the fixed ~10k warning)
  *   maxToolTokens: any one tool definition
  *   tokenizer:     { name, count(text) } to count the budgets with a real tokenizer instead of characters / 4
+ *   timeSensitive: names of tools whose results go stale (prices, stock, statuses); each must declare a
+ *                  required, non-null source timestamp in its output schema (see freshnessFindings)
  * @returns {{sev: 'error'|'warn'|'info', target: string, msg: string}[]}
  */
 export function lintTools(tools, runtime = {}, budget = {}) {
@@ -107,6 +109,10 @@ export function lintTools(tools, runtime = {}, budget = {}) {
     for (const t of sized.tools) {
       if (t.tokens > budget.maxToolTokens) add('error', t.name, `definition is ${k(t.tokens)} ${unit}, over the per-tool budget of ${budget.maxToolTokens.toLocaleString('en-US')}`);
     }
+  }
+
+  if (Array.isArray(budget.timeSensitive) && budget.timeSensitive.length) {
+    for (const f of freshnessFindings(tools, budget.timeSensitive)) add(f.sev, f.target, f.msg);
   }
 
   // The same long parameter description pasted into many tools is sent once per tool, on every request.
@@ -215,6 +221,74 @@ export function sizeLines(size, { largest = 5 } = {}) {
   if (size.tools.length > 1) lines.largest = `Largest: ${size.tools.slice(0, largest).map((t) => `${t.name} ${k(t.tokens)}`).join(', ')}`;
   if (size.params) lines.params = `Parameters: ${size.paramsNoDescription.toLocaleString('en-US')} of ${size.params.toLocaleString('en-US')} have no description`;
   return lines;
+}
+
+// ---------------------------------------------------------------- freshness
+
+// A result's age can only be checked if the result says how old it is. MCP results carry no HTTP
+// headers, so the time has to be in the payload, and only the output schema can promise it's there.
+export const SOURCE_TIME_RE = /^(source_?(updated_?at|timestamp|time|date)|updated_?at|last_?(modified|updated)(_?at)?|as_?of|data_?(timestamp|as_?of)|valid_?at|observed_?at|effective_?at)$/i;
+export const FETCHED_TIME_RE = /^(fetched|retrieved|queried|received)_?(at|time|timestamp)$/i;
+// Fields that usually go stale, for the hint about tools nobody listed.
+const STALE_FIELD_RE = /^(price|prices|unit_?price|amount|balance|rate|rates|fx_?rate|quote|quotes|bid|ask|stock|in_?stock|inventory|availability|available|status|order_?status|eta|fare|fee|fees)$/i;
+
+const canBeNull = (s) => !s || typeof s !== 'object' || s.nullable === true
+  || (Array.isArray(s.type) ? s.type.includes('null') : s.type === 'null')
+  || [s.anyOf, s.oneOf].some((list) => Array.isArray(list) && list.some((x) => x?.type === 'null'));
+
+// Every object property in a schema, with whether its parent requires it: [{ name, schema, required, path }].
+function schemaProperties(schema, path = '', out = [], depth = 0) {
+  if (!schema || typeof schema !== 'object' || depth > 6) return out;
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  for (const [name, sub] of Object.entries(schema.properties ?? {})) {
+    out.push({ name, schema: sub, required: required.has(name), path: path ? `${path}.${name}` : name });
+    schemaProperties(sub, path ? `${path}.${name}` : name, out, depth + 1);
+  }
+  if (schema.items) schemaProperties(schema.items, `${path}[]`, out, depth + 1);
+  for (const key of ['anyOf', 'oneOf', 'allOf']) for (const sub of Array.isArray(schema[key]) ? schema[key] : []) schemaProperties(sub, path, out, depth + 1);
+  return out;
+}
+
+/**
+ * Checks that each time-sensitive tool's output schema promises the result's age.
+ * error: a listed tool doesn't exist, has no output schema, or its schema has no source timestamp
+ *        that is required and can't be null. A missing source time must read as stale, not current.
+ * warn:  no fetched-at time (when this copy was read), which tells a cached result from a fresh one.
+ * info:  a tool that isn't listed but returns fields that usually go stale (price, status, stock...):
+ *        an unlisted tool is treated as timeless, so a forgotten one slips through.
+ * @param {object[]} tools
+ * @param {string[]} names  the time-sensitive tools
+ */
+export function freshnessFindings(tools, names) {
+  const out = [];
+  const listed = new Set(names);
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  for (const name of listed) {
+    const t = byName.get(name);
+    if (!t) { out.push({ sev: 'error', target: name, msg: 'is listed as time-sensitive, but the server has no tool by that name' }); continue; }
+    if (!t.outputSchema || typeof t.outputSchema !== 'object') {
+      out.push({ sev: 'error', target: name, msg: 'is time-sensitive but has no outputSchema, so nothing promises the result says how old it is — declare one with a required source timestamp, such as "source_updated_at"' });
+      continue;
+    }
+    const props = schemaProperties(t.outputSchema);
+    const source = props.filter((p) => SOURCE_TIME_RE.test(p.name));
+    const good = source.find((p) => p.required && !canBeNull(p.schema));
+    if (!source.length) {
+      out.push({ sev: 'error', target: name, msg: 'is time-sensitive but its outputSchema has no source timestamp (when the source last changed the data, such as "source_updated_at" or "as_of"), so a stale result looks current' });
+    } else if (!good) {
+      const p = source[0];
+      out.push({ sev: 'error', target: name, msg: `output field "${p.path}" ${!p.required ? 'is optional' : 'can be null'}, so a result without its source time still passes — make it required and non-null, and have the tool fail rather than leave it out` });
+    }
+    if (!props.some((p) => FETCHED_TIME_RE.test(p.name))) {
+      out.push({ sev: 'warn', target: name, msg: 'outputSchema has no fetched-at time (such as "fetched_at"), so a cached copy can\'t be told from a fresh read' });
+    }
+  }
+  for (const t of tools) {
+    if (listed.has(t.name) || !t.outputSchema) continue;
+    const stale = schemaProperties(t.outputSchema).find((p) => STALE_FIELD_RE.test(p.name));
+    if (stale) out.push({ sev: 'info', target: t.name, msg: `returns "${stale.path}", which usually goes stale, but isn't listed as time-sensitive; an unlisted tool's results are treated as timeless — list it, or leave it out on purpose` });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- descriptions

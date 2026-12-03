@@ -79,6 +79,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
     }
     const tokenizer = oneOf('TOKENIZER', ['estimate', 'o200k'], 'estimate');
     if (tokenizer !== 'estimate') budget.push('--tokenizer', tokenizer);
+    for (const name of items('TIME_SENSITIVE_TOOLS')) budget.push('--time-sensitive', name);
     runs.push({ check: 'lint', argv: ['lint', ...common, '--fail-on', oneOf('LINT_FAIL_ON', LINT_FAIL, 'error'), ...budget, ...tail([])] });
   }
   if (wanted.includes('smoke')) {

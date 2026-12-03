@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  lintTools, resultChars, unhelpfulError, wrapsTextOnly, fixedValues, betterType, nameStyle, isListish, confusablePairs, writeVerb, readOnlyDoubt, descriptionIndent, outputSchemaProblems, lintMarkdown, toolListSize, sizeLines, repeatedParamDescriptions,
+  lintTools, resultChars, unhelpfulError, wrapsTextOnly, fixedValues, betterType, nameStyle, isListish, confusablePairs, writeVerb, readOnlyDoubt, descriptionIndent, outputSchemaProblems, lintMarkdown, toolListSize, sizeLines, freshnessFindings, repeatedParamDescriptions,
   BIG_RESULT_CHARS,
 } from '../public/lint.js';
 
@@ -396,4 +396,34 @@ test('repeated parameter descriptions: long ones on 3+ tools, nested too; short 
   // Enough copies make it a warning.
   const many = Array.from({ length: 12 }, (_, i) => t(`tool_${i}`, { cursor: { type: 'string', description: long.repeat(2) } }));
   assert.equal(lintTools(many).find((x) => /same ~/.test(x.msg)).sev, 'warn');
+});
+
+test('freshness: a time-sensitive tool must promise a required, non-null source timestamp', () => {
+  const out = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required });
+  const tool = (name, outputSchema) => clean({ name, outputSchema });
+  const ts = { type: 'string', format: 'date-time' };
+  const tools = [
+    tool('get_price', out({ price: { type: 'number' }, source_updated_at: ts, fetched_at: ts })),
+    tool('get_rate', out({ rate: { type: 'number' }, as_of: { type: ['string', 'null'] } })),
+    tool('get_fare', out({ fare: { type: 'number' }, updated_at: ts }, ['fare'])),
+    tool('get_stock', out({ in_stock: { type: 'boolean' } })),
+    clean({ name: 'get_status' }),
+    tool('list_quotes', out({ quotes: { type: 'array', items: out({ bid: { type: 'number' }, last_modified: { anyOf: [ts, { type: 'null' }] } }) } })),
+    tool('get_orders', out({ orders: { type: 'array', items: out({ status: { type: 'string' } }) } })),
+  ];
+  const f = freshnessFindings(tools, ['get_price', 'get_rate', 'get_fare', 'get_stock', 'get_status', 'list_quotes', 'missing_tool']);
+  const of = (name, sev) => f.filter((x) => x.target === name && (!sev || x.sev === sev)).map((x) => x.msg);
+  assert.deepEqual(of('get_price'), [], 'required, non-null, with a fetched-at time');
+  assert.match(of('get_rate', 'error').join(), /"as_of" can be null/);
+  assert.match(of('get_fare', 'error').join(), /"updated_at" is optional/);
+  assert.match(of('get_stock', 'error').join(), /has no source timestamp/);
+  assert.match(of('get_status', 'error').join(), /has no outputSchema/);
+  assert.match(of('list_quotes', 'error').join(), /"quotes\[\]\.last_modified" can be null/, 'nested in an array, and anyOf with null');
+  assert.match(of('missing_tool', 'error').join(), /no tool by that name/);
+  assert.match(of('get_rate', 'warn').join(), /no fetched-at time/);
+  assert.match(of('get_orders', 'info').join(), /returns "orders\[\]\.status", which usually goes stale, but isn't listed/);
+  assert.deepEqual(of('get_price', 'info'), []);
+  // Through lintTools: only when the user lists tools, so nothing changes for anyone else.
+  assert.ok(!lintTools(tools).some((x) => /time-sensitive|source timestamp/.test(x.msg)));
+  assert.equal(sevOf(lintTools(tools, {}, { timeSensitive: ['get_stock'] }), 'get_stock', /has no source timestamp/), 'error');
 });

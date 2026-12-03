@@ -53,6 +53,12 @@ inputs:
     description: How lint counts tokens for the size and the budgets. estimate (characters / 4) or o200k (OpenAI's tokenizer, exact).
     required: false
     default: estimate
+  time-sensitive-tools:
+    description: >-
+      Tools whose results go stale (prices, stock, statuses), comma-separated or one per line. lint
+      fails unless each one's outputSchema declares a required, non-null source timestamp.
+    required: false
+    default: ''
   smoke-fail-on:
     description: >-
       Fail the smoke test on fail, warn, skip (a tool went untested and you didn't leave it out
@@ -172,6 +178,7 @@ runs:
         MMT_MAX_TOKENS: ${{ inputs.max-tokens }}
         MMT_MAX_TOOL_TOKENS: ${{ inputs.max-tool-tokens }}
         MMT_TOKENIZER: ${{ inputs.tokenizer }}
+        MMT_TIME_SENSITIVE_TOOLS: ${{ inputs.time-sensitive-tools }}
         MMT_SMOKE_FAIL_ON: ${{ inputs.smoke-fail-on }}
         MMT_LOCKFILE: ${{ inputs.lockfile }}
         MMT_DIFF_FAIL_ON: ${{ inputs.diff-fail-on }}

@@ -110,6 +110,15 @@ test('lint: --tokenizer o200k counts the size and the budgets with a real tokeni
   assert.match(bad.stderr, /--tokenizer must be one of estimate, o200k \(got "cl100k"\)/);
 });
 
+test('lint: --time-sensitive fails a tool whose output schema has no source timestamp', async () => {
+  const r = await run('lint', '--time-sensitive', 'get_weather,nope', '--', 'node', smokeFixture);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /error +get_weather +is time-sensitive but its outputSchema has no source timestamp/);
+  assert.match(r.stdout, /error +nope +is listed as time-sensitive, but the server has no tool by that name/);
+  const j = JSON.parse((await run('lint', '--format', 'json', '--time-sensitive', 'get_weather', '--', 'node', smokeFixture)).stdout);
+  assert.deepEqual(j.timeSensitive, ['get_weather']);
+});
+
 test('lint: --format github prints workflow annotations', async () => {
   const r = await run('lint', '--format', 'github', '--', 'node', fixture);
   const lines = r.stdout.trim().split('\n');
