@@ -4,6 +4,12 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-03
+
+### Security
+
+- The GitHub Action installs its dependencies from this repository's lockfile, which still pinned cross-spawn 7.0.6 (pulled in by the MCP SDK). That version has a critical advisory, [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) (CVE-2026-137199): command injection on Windows when spawning batch files. The lockfile now has 7.1.2. The npm package is unchanged: installs from npm already resolve the fixed version, so only the Action, and only on Windows runners, was exposed. Move to `@v1` (or `@v1.13.1`) to get it.
+
 ## [1.13.0] - 2026-12-03
 
 ### Added
@@ -277,7 +283,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.10.0...v1.11.0

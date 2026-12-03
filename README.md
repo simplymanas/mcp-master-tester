@@ -197,7 +197,7 @@ The outputs `lint`, `smoke`, `diff` and `eval` are `passed`, `failed`, `error` (
 
 By default the smoke test only calls tools marked read-only, with made-up arguments. If the server in CI holds anything you care about, list the tools to run in `tools`.
 
-`@v1` follows the latest 1.x release. To stay on one version, use `@v1.13.0` or a commit SHA.
+`@v1` follows the latest 1.x release. To stay on one version, use `@v1.13.1` or a commit SHA.
 
 ## Lint in CI
 
