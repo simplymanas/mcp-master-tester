@@ -30,6 +30,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
+    outputs:
+      skip: ${{ steps.already.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,11 +39,21 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # A scheduled run can start most of a day late. If this month's scorecard was already run by hand
+      # (published, or waiting as a scorecard/<date> branch), stop here. Manual runs always go ahead.
+      - name: Skip if this month already has a scorecard
+        id: already
+        if: github.event_name == 'schedule'
+        run: |
+          git ls-remote --heads origin 'refs/heads/scorecard/*' | sed 's#.*refs/heads/##' \
+            | node scorecard/already.mjs docs/scorecard >> "$GITHUB_OUTPUT"
       - name: Plan the run
+        if: steps.already.outputs.skip != 'true'
         env:
           TOP: ${{ github.event_name == 'pull_request' && '5' || inputs.top || '100' }}
         run: node scorecard/select.mjs plan.json --top "$TOP"
       - uses: actions/upload-artifact@v7
+        if: steps.already.outputs.skip != 'true'
         with:
           name: plan
           path: plan.json
@@ -49,6 +61,7 @@ jobs:
 
   scan:
     needs: select
+    if: needs.select.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -49,7 +49,7 @@ export function buildScorecard(plan, scanDir, prev, lintVersion) {
     if (!r) return { ...row, reason: 'missing' };
     if (!r.ok) return { ...row, reason: reasonFor(r.error) };
     const server = { name: r.server.name, version: VERSION_RE.test(r.server.version ?? '') ? r.server.version : null };
-    const withMetrics = { ...row, needs: [], server, metrics: serverMetrics(r.tools, { count: countTokens }) };
+    const withMetrics = { ...row, needs: [], server, metrics: serverMetrics(r.tools, { count: countTokens }), relisted: r.relisted ?? null };
     return { ...withMetrics, change: changeSince(before.get(s.id), withMetrics) };
   });
   const measured = servers.filter((r) => r.metrics);

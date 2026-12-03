@@ -120,7 +120,11 @@ export function checkScanResult(raw, id) {
   if (!Array.isArray(raw.tools) || raw.tools.length > LIMITS.tools) return null;
   if (!raw.tools.every((t) => t && typeof t === 'object' && !Array.isArray(t) && typeof t.name === 'string' && t.name.length <= LIMITS.nameChars)) return null;
   const server = raw.server && typeof raw.server === 'object' ? { name: str(raw.server.name), version: str(raw.server.version) } : { name: null, version: null };
-  return { ok: true, tools: raw.tools, server, ms: Number.isFinite(raw.ms) ? raw.ms : null };
+  // The second listing in the same session: kept only when it has exactly the expected shape.
+  const re = raw.relisted;
+  const relisted = re && typeof re === 'object' && typeof re.same === 'boolean' && Number.isInteger(re.tools) && re.tools >= 0 && re.tools <= LIMITS.tools
+    ? { same: re.same, tools: re.tools } : null;
+  return { ok: true, tools: raw.tools, server, relisted, ms: Number.isFinite(raw.ms) ? raw.ms : null };
 }
 
 const size = (x) => JSON.stringify(x ?? null).length;
@@ -130,6 +134,15 @@ const tokens = (chars) => Math.round(chars / 4);
 // estimate that lint and the first survey use.
 export const shownTokens = (m) => m.o200k ?? m.tokens;
 export const shownTokensWithoutOutputSchemas = (m) => m.o200kWithoutOutputSchemas ?? m.tokensWithoutOutputSchemas;
+
+// A parameter that lists its allowed values: an enum, an array of enum values, or a choice of constants.
+export function hasEnum(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (Array.isArray(p.enum) && p.enum.length) return true;
+  if (p.items && typeof p.items === 'object' && Array.isArray(p.items.enum) && p.items.enum.length) return true;
+  const options = Array.isArray(p.oneOf) ? p.oneOf : Array.isArray(p.anyOf) ? p.anyOf : null;
+  return Boolean(options?.length && options.every((o) => o && typeof o === 'object' && 'const' in o));
+}
 
 // The numbers the scorecard shows for one server: the same measures as the first survey, plus a real
 // token count when a counter is given (build.mjs passes OpenAI's o200k tokenizer).
@@ -157,6 +170,7 @@ export function serverMetrics(tools, { count } = {}) {
     noDescription: tools.filter((t) => !t.description).length,
     params: params.length,
     paramsNoDescription: params.filter((p) => !(p && typeof p === 'object' && p.description)).length,
+    paramsEnum: params.filter(hasEnum).length,
     outputSchemas: tools.filter((t) => t.outputSchema).length,
     lint: { error: findings.filter((f) => f.sev === 'error').length, warn: findings.filter((f) => f.sev === 'warn').length },
     toolNames: tools.map((t) => t.name).sort(),
@@ -177,6 +191,16 @@ export function changeSince(prev, cur) {
     removed: [...before].filter((n) => !after.has(n)),
     changed: prev.metrics.hash !== undefined && prev.metrics.hash !== cur.metrics.hash,
   };
+}
+
+// A scheduled run that starts late (GitHub delays cron, sometimes by most of a day) mustn't make a second
+// scorecard for a month that already has one, published or waiting as a pull request branch.
+// files: names in docs/scorecard; branches: remote branch names. Returns what was found, or null.
+export function alreadyThisMonth(date, { files = [], branches = [] } = {}) {
+  const month = String(date).slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) return null;
+  return files.find((f) => new RegExp(`^${month}-\\d{2}\\.json$`).test(f))
+    ?? branches.find((b) => new RegExp(`^scorecard/${month}-\\d{2}$`).test(b)) ?? null;
 }
 
 export const median = (xs) => {

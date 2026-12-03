@@ -664,9 +664,10 @@ How a client runs it:
   <div class="scroll"><table>
     <tr><th>Job</th><th>Does</th><th>Can write?</th></tr>
     <tr><td><code>select</code></td><td class="wrap">Reads the registry and npm and PyPI download counts, and plans the run.</td><td class="wrap">No</td></tr>
-    <tr><td><code>scan</code></td><td class="wrap">Starts each server inside a container, the way its registry entry says, with no keys. Sends <code>initialize</code> and <code>tools/list</code>, nothing else, and measures the list with lint and o200k.</td><td class="wrap">No, and the repository's token isn't passed into the container</td></tr>
+    <tr><td><code>scan</code></td><td class="wrap">Starts each server inside a container, the way its registry entry says, with no keys. Sends <code>initialize</code> and <code>tools/list</code> (twice, to check the list is stable), nothing else, and measures the list with lint and o200k.</td><td class="wrap">No, and the repository's token isn't passed into the container</td></tr>
     <tr><td><code>publish</code></td><td class="wrap">Checks the results, builds the page and its JSON data, and opens a pull request that is reviewed before it goes live.</td><td class="wrap">Yes, but it runs no server</td></tr>
   </table></div>
+  <p>GitHub sometimes starts a scheduled run hours late. If the month already has a scorecard, published or waiting as a pull request, the scheduled run stops after its first step; a run started by hand always goes ahead.</p>
   <p>The scorecard isn't part of the npm package. It uses the package's own code for everything it measures, so its numbers match what <code>lint --tokenizer o200k</code> reports for your server.</p>
 </section>
 
