@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
   <title>MCP Master Tester: test any MCP server</title>
-  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff and tool-selection evals. Free and open source. One npx command, two dependencies.">
+  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals and a registry entry check. Free and open source. One npx command, two dependencies.">
   <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MCP Master Tester: test any MCP server">
-  <meta property="og:description" content="Debug any MCP server in a local web UI, then guard it in CI with lint and a smoke test.">
+  <meta property="og:description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a smoke test, a breaking-change diff, tool-selection evals and a registry entry check.">
   <meta property="og:url" content="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:image" content="https://simplymanas.github.io/mcp-master-tester/screenshot-tool.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -34,7 +34,7 @@
   <section class="hero">
     <div class="wrap">
       <h1>Test any MCP server</h1>
-      <p class="lede">Debug any MCP server in a local web UI, then guard it in CI with lint and a smoke test. Free, open source, and it runs on your machine.</p>
+      <p class="lede">Debug any MCP server in a local web UI, then guard it in CI with lint, a smoke test, a breaking-change diff and tool-selection evals. Free, open source, and it runs on your machine.</p>
       <div class="cmd"><code>npx mcp-master-tester</code></div>
       <div class="actions">
         <a class="btn primary" href="guide.html#quick-start">Get started</a>
@@ -59,7 +59,7 @@
 
   <section class="band first">
     <div class="wrap">
-      <h2>One tool, five jobs</h2>
+      <h2>One tool, six jobs</h2>
       <p class="intro">Point it at a server, either a local command over stdio or a remote URL. Use the web UI while you build, and the same checks from the command line in CI.</p>
       <div class="trio jobs">
         <div class="card">
@@ -70,7 +70,7 @@
         <div class="card">
           <span class="tag">Lint</span>
           <h3>Check what the model sees</h3>
-          <p>Spec errors, missing descriptions, look-alike tools a model may confuse, missing safety labels, and tool lists so large they eat the context window. Set a token budget and CI fails when the list grows past it.</p>
+          <p>Spec errors, missing descriptions, look-alike tools a model may confuse, missing safety labels, and tool lists so large they eat the context window. Set a token budget and CI fails when the list grows past it. Tools whose results go stale must say how old they are.</p>
         </div>
         <div class="card">
           <span class="tag">Smoke test</span>
@@ -85,7 +85,12 @@
         <div class="card">
           <span class="tag">Eval</span>
           <h3>Check the model picks right</h3>
-          <p>List requests your users make and the tool each should lead to. A model gets your real tool list and each request; the report shows wrong picks and which tools it mixed up.</p>
+          <p>List requests your users make and the tool each should lead to. A model gets your real tool list and each request; the report shows wrong picks and which tools it mixed up. Compare Claude with OpenAI or local models.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Registry</span>
+          <h3>Check your registry entry</h3>
+          <p>Clients start your server from its server.json in the MCP Registry. Check that file before you publish, and see the exact command clients will run, so an entry that starts the wrong program never ships.</p>
         </div>
       </div>
 
@@ -184,10 +189,15 @@
           <h3>The complete setup guide</h3>
           <p class="muted">An illustrated overview on YouTube.</p>
         </a>
-        <a class="card link" href="survey.html">
-          <span class="tag">Survey</span>
-          <h3>How much context do popular MCP servers use?</h3>
-          <p class="muted">28 servers, 335 tools, measured.</p>
+        <a class="card link" href="how-it-works.html">
+          <span class="tag">Technical guide</span>
+          <h3>How MCP Master Tester works</h3>
+          <p class="muted">The protocol on the wire, then every part of the tester.</p>
+        </a>
+        <a class="card link" href="scorecard.html">
+          <span class="tag">Scorecard</span>
+          <h3>What popular MCP servers send on every request</h3>
+          <p class="muted">The 100 most downloaded registry servers, measured every month.</p>
         </a>
       </div>
       <p class="after">Building MCP servers or found a bug? <a href="https://github.com/simplymanas/mcp-master-tester/issues" target="_blank" rel="noopener">Open an issue</a>, or see <a href="https://github.com/simplymanas/mcp-master-tester/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">how to contribute</a>. First-time contributors are welcome.</p>

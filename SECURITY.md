@@ -17,5 +17,7 @@ MCP Master Tester is a **local developer tool**:
 - API keys and tokens are kept in memory only and are never written to disk. Saved profiles store the names of secrets, never the values.
 - Tools run only when you click **Run**. Tools marked destructive ask for confirmation first.
 - The smoke test calls several tools from one click or one command. By default it runs only tools the server marks read-only (`readOnlyHint`), and holds back any whose name or other annotations contradict that. `readOnlyHint` is the server's own claim and can be wrong, so run the smoke test against a test instance, or allow-list tools with `--tool`.
+- `eval` sends your tool list and test requests to the model provider you choose, with the API key from your environment. The key is never written to a file or included in the output. `eval` never calls a tool on your server.
+- `registry --start` runs each package the way its server.json says. It refuses any command that would start a different package from the one the entry names.
 
 Issues that break these guarantees, for example a way to reach the backend from another machine or website, server content that runs as script in the page, or a secret ending up in storage or logs, are security issues.

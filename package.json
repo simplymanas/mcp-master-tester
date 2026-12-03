@@ -1,7 +1,7 @@
 {
   "name": "mcp-master-tester",
   "version": "1.13.1",
-  "description": "Debug any MCP server in a local web UI, then guard it in CI: lint with a token budget, a smoke test, a lockfile diff that catches breaking changes, and tool-selection evals. stdio, Streamable HTTP and SSE; a GitHub Action.",
+  "description": "Debug any MCP server in a local web UI, then guard it in CI: lint with a token budget, a smoke test, a lockfile diff that catches breaking changes, tool-selection evals and a registry entry check. stdio, Streamable HTTP and SSE; a GitHub Action.",
   "type": "module",
   "bin": {
     "mcp-master-tester": "cli.js"
@@ -33,7 +33,9 @@
     "evals",
     "tool-selection",
     "token-budget",
-    "ai-agents"
+    "ai-agents",
+    "mcp-registry",
+    "server-json"
   ],
   "author": "@simplymanas",
   "license": "MIT",

@@ -34,6 +34,7 @@
   <p class="kicker">Survey · 21 November 2026</p>
   <h1>How much context do popular MCP servers use?</h1>
   <p class="lede">I listed the tools of 28 popular MCP servers and measured what each one sends to the model on every request, before you've asked anything. Most are small. Four send over 10,000 tokens.</p>
+  <div class="note"><p><strong>This is the first survey, a snapshot from 21 November 2026.</strong> These servers, and the 100 most downloaded in the official MCP Registry, are now measured again on the 1st of every month, counted with OpenAI's o200k tokenizer instead of the estimate used here. For current numbers, see the <a href="scorecard.html">monthly scorecard</a>.</p></div>
 
   <ul class="stats">
     <li><strong>28</strong><span>servers, 335 tools</span></li>
@@ -116,7 +117,7 @@
     <li><strong>Firecrawl:</strong> 118 of 171</li>
     <li><strong>Desktop Commander:</strong> all 72. It explains parameters inside each tool's description instead, which is part of why those are long.</li>
     <li><strong>Notion:</strong> 31 of 71</li>
-    <li><strong>Git:</strong> 21 of 32, and <strong>Filesystem:</strong> 18 of 25. Both are official reference servers that many people copy. A fix for Filesystem is merged (<a href="https://github.com/modelcontextprotocol/servers/pull/5475" target="_blank" rel="noopener">#5475</a>) and due in a future release.</li>
+    <li><strong>Git:</strong> 21 of 32, and <strong>Filesystem:</strong> 18 of 25. Both are official reference servers that many people copy. <em>Update, 3 December:</em> both have been fixed upstream. The current Filesystem release on npm, 2.4.1, describes all 30 of its parameters (<a href="https://github.com/modelcontextprotocol/servers/pull/5475" target="_blank" rel="noopener">#5475</a>). The Git fix (<a href="https://github.com/modelcontextprotocol/servers/pull/5722" target="_blank" rel="noopener">#5722</a>) is merged and due in its next release.</li>
   </ul>
 
   <h2>Output schemas are still rare</h2>
@@ -137,9 +138,9 @@
     <li><strong>Watch the total.</strong> If the tool list is past about 10,000 tokens, consider fewer, broader tools, or a setting that loads only the groups a user needs.</li>
     <li><strong>Declare an <code>outputSchema</code></strong> for tools that return structured data.</li>
   </ol>
-  <p>To check your own server, run lint against it. It warns when the tool list passes about 10,000 tokens or a description passes about 500, and lists missing labels and parameter descriptions as suggestions:</p>
+  <p>To check your own server, run lint against it. It warns when the tool list passes about 10,000 tokens or a description passes about 500, and lists missing labels and parameter descriptions as suggestions. To fail CI when the list grows past a budget of your own, add <code>--max-tokens</code>; to count with the same tokenizer as the scorecard, add <code>--tokenizer o200k</code>:</p>
   <pre><code>npx mcp-master-tester lint --show-info -- node dist/index.js</code></pre>
-  <p><a href="guide.html#lint">How lint works</a>, and <a href="guide.html#ci">how to run it in CI</a>.</p>
+  <p><a href="guide.html#lint">How lint works</a>, <a href="guide.html#lint-budget">setting a token budget</a>, <a href="guide.html#ci">running it in CI</a>, and <a href="shrink-tool-list.html">shrinking a tool list</a>.</p>
 
   <h2 id="data">All 28 servers</h2>
   <div class="table-wrap">
@@ -182,7 +183,7 @@
     <li><strong>When:</strong> 21 November 2026. Each package was the latest release on npm or PyPI, run with <code>npx</code> or <code>uvx</code> and default settings. Playwright and Chrome DevTools ran with <code>--headless --isolated</code>; Filesystem and Git were pointed at an empty test folder and repository.</li>
     <li><strong>Remote servers</strong> were reached over Streamable HTTP without signing in.</li>
     <li><strong>Only tool lists were read.</strong> No tool was called on any vendor's server. The tool lists were checked with MCP Master Tester 1.4.2's lint.</li>
-    <li><strong>Tokens are estimated</strong> as the characters of each tool definition, as compact JSON, divided by four. That is the estimate lint uses. Real tokenizers differ by model, and runs of spaces usually cost less than this suggests, so read the figures as approximate and compare servers with each other. Clients also wrap tool lists in their own format, which adds a little.</li>
+    <li><strong>Tokens are estimated</strong> as the characters of each tool definition, as compact JSON, divided by four. That is the estimate lint uses. Real tokenizers differ by model, and runs of spaces usually cost less than this suggests, so read the figures as approximate and compare servers with each other. Clients also wrap tool lists in their own format, which adds a little. Counted later with OpenAI's o200k tokenizer, the same servers came out about 13% lower; the <a href="scorecard.html">scorecard</a> uses those real counts.</li>
     <li><strong>Output schemas are counted.</strong> The figures include each tool's <code>outputSchema</code>, since it is part of the tool list a server sends. Whether a client passes it on to the model varies: some send only the name, description and input schema. For those clients, the 12 servers that declare output schemas send less. The biggest differences are Firecrawl (about 15,200 instead of 24,600), Hugging Face (about 2,400 instead of 5,000) and AWS Documentation (about 4,100 instead of 5,800). All four servers over 10,000 stay over it either way. Thanks to a reader on r/mcp whose question led to this note.</li>
     <li><strong>Settings change the numbers.</strong> Several servers can expose fewer tools through their options. These figures are for the defaults.</li>
     <li><strong>Not included:</strong> Supabase, Sentry, Stripe and Brave Search need an API key just to list their tools, and Semgrep's remote server refused the connection.</li>
