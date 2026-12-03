@@ -7,7 +7,7 @@
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![GitHub stars](https://img.shields.io/github/stars/simplymanas/mcp-master-tester?style=social)](https://github.com/simplymanas/mcp-master-tester/stargazers)
 
-**Debug any [MCP](https://modelcontextprotocol.io) server in a local web UI, then guard it in CI with lint and a smoke test.**
+**Debug any [MCP](https://modelcontextprotocol.io) server in a local web UI, then guard it in CI with lint, a smoke test, a breaking-change diff, tool-selection evals and a registry entry check.**
 
 ```bash
 npx mcp-master-tester
@@ -17,7 +17,7 @@ npx mcp-master-tester
 
 Point it at a server, either a local command over stdio or a remote URL over Streamable HTTP or SSE. It lists the server's tools, resources and prompts and gives each one a form, so you can call it and see exactly what comes back, down to every JSON-RPC message. The same lint and smoke test run from the command line and as a [GitHub Action](#github-action).
 
-**[Website and docs](https://simplymanas.github.io/mcp-master-tester/)** · **[Tutorial](https://medium.com/simplymanas/testing-any-mcp-server-step-by-step-with-mcp-master-tester-5b5cf4c0cc35)** · **[Video](https://www.youtube.com/watch?v=XXQ25jPZsh0)** · **[Survey: how much context 28 MCP servers use](https://simplymanas.github.io/mcp-master-tester/survey.html)**
+**[Website and docs](https://simplymanas.github.io/mcp-master-tester/)** · **[Tutorial](https://medium.com/simplymanas/testing-any-mcp-server-step-by-step-with-mcp-master-tester-5b5cf4c0cc35)** · **[Video](https://www.youtube.com/watch?v=XXQ25jPZsh0)** · **[Monthly scorecard: what popular MCP servers send on every request](https://simplymanas.github.io/mcp-master-tester/scorecard.html)** · **[How it works](https://simplymanas.github.io/mcp-master-tester/how-it-works.html)**
 
 **New in 1.13:** `registry` checks a server.json and the command it gives clients, [before you publish](#check-your-registry-entry); `lint --time-sensitive` makes tools whose results go stale say how old they are; and `eval` compares models, including OpenAI's or a local one, with other servers' tools added as distractors. 1.11 and 1.10 added the [token budget](#token-budget), counted with OpenAI's tokenizer if you like, 1.9 [tool-selection evals](#tool-selection-evals), 1.8 [catching breaking changes](#breaking-changes) with a lockfile, and 1.6 the [GitHub Action](#github-action). Earlier changes are in the [CHANGELOG](CHANGELOG.md).
 

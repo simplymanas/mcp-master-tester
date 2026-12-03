@@ -25,7 +25,7 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 
 | File | What lives there |
 |---|---|
-| `cli.js` | Command line: starts the UI, or runs `lint` or `smoke` |
+| `cli.js` | Command line: starts the UI, or runs `lint`, `smoke`, `snapshot`, `diff`, `eval` or `registry`. The model API calls for `eval` live here |
 | `server.js` | Backend: sessions, transports, REST API, event stream |
 | `public/app.js` | UI logic: connection form, schema forms, results, log |
 | `public/theme.js` | Light/dark theme toggle |
@@ -34,7 +34,8 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 | `public/smoke.js` | Smoke test logic as pure functions: what runs, what is sent, how answers are judged |
 | `public/config-import.js` | Turns a Claude Desktop, Cursor or VS Code config into profiles, as pure functions |
 | `public/diff.js` | The tool lockfile and how each change between two snapshots is graded, as pure functions |
-| `public/evals.js` | Tool-selection evals: the cases file, the tool list sent to the model, and grading, as pure functions. The API call is in `cli.js`, which loads the Anthropic SDK only inside `eval` |
+| `public/evals.js` | Tool-selection evals: the cases file, the tool list in each API's format, grading, and comparing runs, as pure functions. The API calls are in `cli.js`, which loads the Anthropic or OpenAI SDK only inside `eval` |
+| `public/registry.js` | The server.json checks and the command a client builds from an entry, as pure functions. Shared with the scorecard |
 | `public/style.css` | Theme and layout |
 | `test/api.test.js` | Integration tests (Node's built-in test runner) |
 | `test/lint.test.js` | Unit tests for the lint rules |
@@ -45,7 +46,8 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 | `test/config-import.test.js` | Unit tests for config import, including that secret values are never kept |
 | `test/diff.test.js` | Unit tests for the lockfile and the breaking-change rules |
 | `test/evals.test.js` | Unit tests for eval cases and grading |
-| `test/eval-cli.test.js` | Tests for `eval` from the command line, against a fake Anthropic API (`test/fixtures/fake-anthropic.js`), so no key is needed |
+| `test/eval-cli.test.js` | Tests for `eval` from the command line, against a stand-in for the Anthropic and OpenAI APIs (`test/fixtures/fake-anthropic.js`), so no key is needed |
+| `test/registry.test.js` | Unit and command-line tests for the registry entry check |
 | `test/action.test.js` | Tests for the GitHub Action's inputs, summary and outputs |
 | `test/scorecard.test.js` | Tests for the monthly scorecard, including an end-to-end run against the fixture servers |
 | `action.yml`, `action/run.mjs` | The GitHub Action (not in the npm package) |
