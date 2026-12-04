@@ -141,6 +141,30 @@ Open **http://127.0.0.1:6280** and click **Connect**. The default fields launch 
 
 Requires **Node.js 20+**. To use a different port, set `PORT`, for example `PORT=7000 npx mcp-master-tester`. If the port is already taken, it says so and exits instead of starting.
 
+### Run in Docker
+
+The repository has a `Dockerfile`, so you can run the CLI checks without installing Node, for example in a CI system other than GitHub Actions. Build the image once:
+
+```bash
+docker build -t mcp-master-tester .
+```
+
+Lint a remote server:
+
+```bash
+docker run --rm mcp-master-tester lint --url https://example.com/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+Lint a local stdio server by mounting its folder into the container. The container runs it with Node 22 and the `node_modules` in that folder, so run `npm install` there first:
+
+```bash
+docker run --rm -v "$PWD:/server:ro" mcp-master-tester lint --cwd /server -- node dist/index.js
+```
+
+`smoke` and `diff` work the same way. `eval` is not included, because it needs the Anthropic SDK, which the image leaves out.
+
+The web UI listens on `127.0.0.1` only, on purpose: it can start commands on the machine it runs on. Inside a container that address is the container's own loopback, so a published port cannot reach it, and the image is not meant to serve the UI. Run the UI on your own machine with `npx mcp-master-tester`, and keep the default host.
+
 ## GitHub Action
 
 Runs lint and the smoke test in one step. Each finding shows as an annotation on the workflow run, and the job page gets a summary table. Save this as `.github/workflows/mcp.yml`:
@@ -539,7 +563,6 @@ This project is better with more people testing more MCP servers. All contributi
 | Smoke test: resources and prompts too, and several argument sets per tool | Medium |
 | Export and import a session (calls and results) as JSON | Easy |
 | Resource subscriptions (`resources/subscribe`) with live updates | Medium |
-| Docker image | Easy |
 
 ### How to contribute
 

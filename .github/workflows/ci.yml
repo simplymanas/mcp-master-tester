@@ -72,3 +72,16 @@ jobs:
           test "$CHANGED_DIFF" = failed
           test "$BROKEN_LINT" = failed && test "$BROKEN_OUTCOME" = failure
           test "$EVAL" = passed
+
+  # The container image: build it from the Dockerfile, then lint a fixture server inside it.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t mcp-master-tester .
+      - name: Lint a server inside the image
+        run: >
+          docker run --rm
+          -v "$PWD/test/fixtures:/app/fixtures:ro"
+          mcp-master-tester lint --fail-on error -- node /app/fixtures/smoke-server.js
