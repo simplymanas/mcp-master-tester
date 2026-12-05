@@ -143,6 +143,13 @@ inputs:
     description: Milliseconds to wait for connecting, listing tools, or one tool call.
     required: false
     default: '30000'
+  protocol:
+    description: >-
+      MCP protocol version to connect with. auto asks the server with server/discover (2026-07-28) and
+      falls back to initialize for older servers. A version, such as 2026-07-28 or 2025-11-25, makes
+      the checks fail unless the server speaks that version.
+    required: false
+    default: auto
 
 outputs:
   lint:
@@ -210,4 +217,5 @@ runs:
         MMT_REGISTRY_FAIL_ON: ${{ inputs.registry-fail-on }}
         MMT_REGISTRY_START: ${{ inputs.registry-start }}
         MMT_TIMEOUT: ${{ inputs.timeout }}
+        MMT_PROTOCOL: ${{ inputs.protocol }}
       run: node "$GITHUB_ACTION_PATH/action/run.mjs"

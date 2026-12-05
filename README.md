@@ -28,9 +28,10 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 ## Features
 
 - **Every transport:** stdio, Streamable HTTP and SSE. The Node backend proxies all traffic, so remote servers don't hit browser CORS limits.
+- **Every protocol version, including 2026-07-28:** it asks the server with `server/discover` first and connects without the old `initialize` handshake when the server supports 2026-07-28, and the 2025 way when it doesn't. Pick one version instead to check that your server supports it. See [Protocol versions](#protocol-versions).
 - **Connection panel:** shows whether you're connected:
   - Not connected, Connecting… or Connected
-  - when connected: the server's name and version, the transport, the command or URL, and the pid
+  - when connected: the server's name and version, the transport, the command or URL, the pid and the protocol version
   - edit any field and click **Reconnect** to apply it
   - one connection attempt runs at a time
   - closing or reloading the tab ends the session and stops the server process
@@ -220,6 +221,7 @@ A remote server, with only lint, failing on warnings:
 | `skip`, `all`, `args` | Leave tools out; also run tools that aren't clearly read-only; a JSON file of arguments. As in the [smoke test](#smoke-test-in-ci). |
 | `anthropic-api-key`, `eval-cases` | For `eval`: a key from your secrets, and the cases file (default `mcp-evals.json`). Also `eval-model`, `eval-effort`, `eval-pass-rate` and `eval-fail-on`, as in [evals](#tool-selection-evals). |
 | `timeout` | Milliseconds for connecting, listing tools, or one tool call (default 30000) |
+| `protocol` | `auto` (default) or one [protocol version](#protocol-versions) the server must support, such as `2026-07-28` |
 
 The outputs `lint`, `smoke`, `diff` and `eval` are `passed`, `failed`, `error` (it couldn't run) or `skipped`. Every check runs even when an earlier one fails, and the step fails if any does.
 
@@ -262,6 +264,7 @@ Parameters: 6 of 31 have no description
 | `--tokenizer <name>` | `estimate` (default) or `o200k`: how to count tokens for the size and the budgets. See [Token budget](#token-budget). |
 | `--env KEY=VALUE`, `--cwd <dir>` | Environment and working directory for a stdio server |
 | `--url <url>`, `--sse`, `--header "Name: value"` | Connect to a remote server |
+| `--protocol <version>` | `auto` (default) or one [protocol version](#protocol-versions) the server must support, such as `2026-07-28` |
 | `--timeout <ms>` | Give up after this long (default 30000) |
 
 Exit codes: `0` passed, `1` findings at or above `--fail-on`, `2` the server couldn't be started or reached, or the options were wrong. If a stdio server crashes on start, its stderr is printed.
@@ -364,7 +367,7 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |
 | `--timeout <ms>` | How long each tool may take (default 30000) |
 
-`--format`, `--env`, `--cwd`, `--url`, `--sse` and `--header` work as they do for `lint`, and so do the exit codes. A misspelt tool name in `--tool`, `--skip` or the `--args` file is an error (exit 2), so a renamed tool can't quietly drop out of the test.
+`--format`, `--env`, `--cwd`, `--url`, `--sse`, `--header` and `--protocol` work as they do for `lint`, and so do the exit codes. A misspelt tool name in `--tool`, `--skip` or the `--args` file is an error (exit 2), so a renamed tool can't quietly drop out of the test.
 
 In GitHub Actions, the [action](#github-action) runs it for you.
 
@@ -518,6 +521,23 @@ In short: the Inspector is the reference client, with OAuth and the newest proto
 
 Shortcut: <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> runs the selected tool, prompt or resource.
 
+### Protocol versions
+
+MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog) is stateless: there is no `initialize` handshake and no session, each request carries the protocol version itself, and servers describe themselves through `server/discover`. Servers built on older SDKs still expect `initialize`, so both kinds will be around for a while.
+
+By default (`auto`), MCP Master Tester asks the server with `server/discover` first, and connects without a handshake if it supports 2026-07-28. Otherwise it connects with `initialize`, using the newest version both sides know. Either way, the version it settled on is shown in the connection panel and the server info, at the top of each command's output, and as `protocolVersion` in JSON output.
+
+To check that your server supports a version, pick it in the **Protocol** menu, or pass `--protocol 2026-07-28` (or `2025-11-25`, `2025-06-18`, …). If the server doesn't support it, the connection fails and the command exits with code `2`.
+
+On 2026-07-28 connections:
+- A server that asks for input returns `input_required`, and the elicitation form appears as before. Your answer is sent with the retried call.
+- The log level you choose is sent with each request, since `logging/setLevel` is gone.
+- List changes arrive on a `subscriptions/listen` stream, opened for you when the server says its lists can change.
+- **Ping** asks `server/discover`, because `ping` is gone too.
+- Lists are always fetched from the server, even when its `ttlMs` would allow a cached copy.
+
+On stdio, the `server/discover` question goes to a short-lived second copy of the server, because some older servers exit when the first message isn't `initialize`. A server that never answers is taken to be an older one after half the `--timeout`. To skip the question, name the version with `--protocol`.
+
 ## How it works
 
 ```
@@ -541,7 +561,7 @@ The full walk-through, from the messages on the wire to the backend, lint, the s
 ## Limitations
 
 - No browser login (OAuth) flow for remote servers. Use a Bearer token or custom headers instead.
-- Sampling (`sampling/createMessage`) and roots are not advertised to servers.
+- Sampling (`sampling/createMessage`) and roots are not advertised to servers. Both are deprecated as of protocol version 2026-07-28.
 - URL-mode elicitation is not advertised to servers, so they can only ask for input with a form.
 
 ## Contributing
@@ -561,12 +581,11 @@ This project is better with more people testing more MCP servers. All contributi
 | Item | Difficulty |
 |---|---|
 | OAuth 2.1 sign-in for remote servers | Hard |
-| Sampling (`sampling/createMessage`) with a manual or LLM-backed responder | Medium |
-| Roots support | Easy |
+| Roots support, for servers that still use them (deprecated in 2026-07-28) | Easy |
 | URL-mode elicitation: advertise it and show the link (http and https only) | Easy |
 | Smoke test: resources and prompts too, and several argument sets per tool | Medium |
 | Export and import a session (calls and results) as JSON | Easy |
-| Resource subscriptions (`resources/subscribe`) with live updates | Medium |
+| Resource subscriptions with live updates: `subscriptions/listen` on 2026-07-28, `resources/subscribe` before it | Medium |
 
 ### How to contribute
 

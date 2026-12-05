@@ -48,6 +48,10 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TOKENIZER: 'estimate' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'the default adds no flag');
   assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_TOKENIZER: 'tiktoken' }), /tokenizer must be estimate, o200k/);
+  assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_PROTOCOL: '2026-07-28' })[0].argv,
+    ['lint', '--format', 'github', '--timeout', '30000', '--protocol', '2026-07-28', '--fail-on', 'error', '--', 'node', 's.js']);
+  assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_PROTOCOL: 'auto' })[0].argv,
+    ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'auto is the default and adds no flag');
   const ev = planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'eval', MMT_OPENAI_API_KEY: 'sk-o', MMT_EVAL_MODEL: 'claude-opus-5-5, openai:gpt-test', MMT_EVAL_WITH: 'a.lock.json' })[0];
   assert.deepEqual(ev.argv.slice(ev.argv.indexOf('--model'), ev.argv.indexOf('--')), ['--model', 'claude-opus-5-5', '--model', 'openai:gpt-test', '--with', 'a.lock.json']);
   assert.equal(ev.env.OPENAI_API_KEY, 'sk-o');

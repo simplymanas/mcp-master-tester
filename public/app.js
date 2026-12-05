@@ -5,6 +5,7 @@ import { lintTools, resultChars, unhelpfulError, wrapsTextOnly, readOnlyDoubt, o
 import { esc, SECRET_RE, formFields } from './forms.js';
 import { planSmoke, runSmoke, countSmoke } from './smoke.js';
 import { profilesFromConfig } from './config-import.js';
+import { PROTOCOL_VERSIONS } from './protocol.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -91,14 +92,17 @@ function splitArgs(str) {
 const kvToObject = (rows) => Object.fromEntries(rows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]));
 
 function buildConfig() {
+  const protocol = $('#protocol').value;
   if (state.transport === 'stdio') {
-    return { transport: 'stdio', command: $('#command').value.trim(), args: splitArgs($('#args').value), cwd: $('#cwd').value.trim(), env: kvToObject(state.env) };
+    return { transport: 'stdio', command: $('#command').value.trim(), args: splitArgs($('#args').value), cwd: $('#cwd').value.trim(), env: kvToObject(state.env), protocol };
   }
   const headers = kvToObject(state.headers);
   const bearer = $('#bearer').value.trim();
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
-  return { transport: state.transport, url: $('#url').value.trim(), headers };
+  return { transport: state.transport, url: $('#url').value.trim(), headers, protocol };
 }
+
+$('#protocol').innerHTML = ['auto', ...PROTOCOL_VERSIONS].map((v) => `<option value="${v}">${v === 'auto' ? 'auto (newest the server knows)' : v}</option>`).join('');
 
 // Ask the user for every secret that is declared but empty.
 async function ensureSecrets() {
@@ -893,7 +897,7 @@ function saveProfile() {
     const profiles = loadProfiles().filter((x) => x.name !== form.elements.n.value);
     profiles.push({
       name: form.elements.n.value, transport: state.transport,
-      command: $('#command').value, args: $('#args').value, cwd: $('#cwd').value, url: $('#url').value,
+      command: $('#command').value, args: $('#args').value, cwd: $('#cwd').value, url: $('#url').value, protocol: $('#protocol').value,
       env: strip(state.env), headers: strip(state.headers), bearerRequired: !!$('#bearer').value,
     });
     storeProfiles(profiles);
@@ -931,6 +935,7 @@ function applyProfile(p) {
   setTransport(p.transport);
   $('#command').value = p.command ?? ''; $('#args').value = p.args ?? ''; $('#cwd').value = p.cwd ?? ''; $('#url').value = p.url ?? '';
   $('#bearer').value = '';
+  $('#protocol').value = PROTOCOL_VERSIONS.includes(p.protocol) ? p.protocol : 'auto';
   state.env = p.env.map((r) => ({ ...r })); state.headers = p.headers.map((r) => ({ ...r }));
   state.bearerRequired = p.bearerRequired;
   renderKv();

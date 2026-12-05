@@ -13,10 +13,9 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { versionNegotiation, protocolOptions, PROTOCOL_HELP } from './public/protocol.js';
 import { lintTools, toolListSize, sizeLines } from './public/lint.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
@@ -50,6 +49,7 @@ Options for every command:
   --header "Name: value"  HTTP header (repeatable), e.g. --header "Authorization: Bearer $TOKEN"
   --timeout <ms>        Give up on connecting, listing tools, or one tool call after this long
                         (default 30000)
+  --protocol <version>  ${PROTOCOL_HELP}
 
 lint options:
   --fail-on <level>     Exit 1 when there are findings at this level or worse:
@@ -146,6 +146,7 @@ const COMMON_OPTIONS = {
   sse: { type: 'boolean', default: false },
   header: { type: 'string', multiple: true, default: [] },
   timeout: { type: 'string', default: '30000' },
+  protocol: { type: 'string', default: 'auto' },
   help: { type: 'boolean', short: 'h', default: false },
 };
 
@@ -173,6 +174,7 @@ function parseCommandArgs(argv, { options, failLevels }) {
   if (values.url && command.length) throw new UsageError('Give either --url or a command after "--", not both.');
   if (!values.url && !command.length) throw new UsageError('No server given: put its command after "--", or use --url.');
   if (values.sse && !values.url) throw new UsageError('--sse needs --url.');
+  try { versionNegotiation(values.protocol); } catch (err) { throw new UsageError(err.message); }
 
   const kv = (list, sep, flag) => Object.fromEntries(list.map((item) => {
     const i = item.indexOf(sep);
@@ -182,6 +184,7 @@ function parseCommandArgs(argv, { options, failLevels }) {
   const config = values.url
     ? { transport: values.sse ? 'sse' : 'http', url: values.url, headers: kv(values.header, ':', '--header') }
     : { transport: 'stdio', command: command[0], args: command.slice(1), env: kv(values.env, '=', '--env'), cwd: values.cwd };
+  config.protocol = values.protocol;
   return { values, config, failOn: values['fail-on'], format: values.format, timeout };
 }
 
@@ -212,18 +215,19 @@ function withTimeout(promise, ms, what) {
 // Connects, lists every tool, hands the open connection to `use`, and always closes it afterwards.
 async function withServer(config, timeout, use) {
   const stderrTail = [];
-  const client = new Client({ name: 'mcp-master-tester', version: VERSION }, { capabilities: {} });
+  const client = new Client({ name: 'mcp-master-tester', version: VERSION }, {
+    capabilities: {},
+    ...protocolOptions(config.protocol, timeout),
+    // Test what the server sends now: never a list cached from a 2026-07-28 server's ttlMs.
+    defaultCacheTtlMs: 0,
+  });
   try {
     const transport = buildTransport(config, stderrTail);
     await withTimeout(client.connect(transport), timeout, 'Connecting');
-    const tools = [];
-    let cursor;
-    do {
-      const page = await withTimeout(client.listTools(cursor ? { cursor } : undefined), timeout, 'tools/list');
-      tools.push(...(page.tools ?? []));
-      cursor = page.nextCursor;
-    } while (cursor);
-    return await use({ client, tools, server: client.getServerVersion() ?? {}, hasTools: !!client.getServerCapabilities()?.tools });
+    // Without a cursor, listTools fetches every page and returns them together.
+    const { tools = [] } = await withTimeout(client.listTools(undefined, { cacheMode: 'bypass' }), timeout, 'tools/list');
+    const server = { ...client.getServerVersion(), protocolVersion: client.getNegotiatedProtocolVersion() ?? null };
+    return await use({ client, tools, server, hasTools: !!client.getServerCapabilities()?.tools });
   } catch (err) {
     throw Object.assign(err, { stderr: stderrTail.join('').trim() });
   } finally {
@@ -257,8 +261,8 @@ const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const header = (what, server, tools, config) =>
-  `${paint('1', `mcp-master-tester ${what}`)} · ${server.name ?? 'server'}${server.version ? ` v${server.version}` : ''} · ${plural(tools, 'tool')} · ${transportLabel(config)}\n`;
-const serverJson = (server) => ({ name: server.name ?? null, version: server.version ?? null });
+  `${paint('1', `mcp-master-tester ${what}`)} · ${server.name ?? 'server'}${server.version ? ` v${server.version}` : ''} · ${plural(tools, 'tool')} · ${transportLabel(config)}${server.protocolVersion ? ` · protocol ${server.protocolVersion}` : ''}\n`;
+const serverJson = (server) => ({ name: server.name ?? null, version: server.version ?? null, protocolVersion: server.protocolVersion ?? null });
 
 // GitHub Actions workflow commands: findings show up as annotations on the run.
 const ghEscape = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
@@ -393,7 +397,10 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     const call = async (name, args) => {
       const started = performance.now();
       try {
-        const result = await client.callTool({ name, arguments: args }, undefined, { timeout });
+        // With the definition, the SDK checks structuredContent against the outputSchema, and on a
+        // 2026-07-28 server sends the header any parameter marked x-mcp-header asks for.
+        const toolDefinition = tools.find((t) => t.name === name);
+        const result = await client.callTool({ name, arguments: args }, { timeout, toolDefinition });
         return { ok: true, result, ms: performance.now() - started };
       } catch (err) {
         return { ok: false, error: err.message, code: err.code ?? null, ms: performance.now() - started };
