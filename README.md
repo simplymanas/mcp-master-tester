@@ -28,6 +28,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 ## Features
 
 - **Every transport:** stdio, Streamable HTTP and SSE. The Node backend proxies all traffic, so remote servers don't hit browser CORS limits.
+- **Spec check for 2026-07-28:** `spec` checks that a server follows the new version's rules (`server/discover`, `resultType`, cache hints, how it rejects a wrong version, method or header), with no tool called. See [Check the 2026-07-28 rules](#check-the-2026-07-28-rules).
 - **Every protocol version, including 2026-07-28:** it asks the server with `server/discover` first and connects without the old `initialize` handshake when the server supports 2026-07-28, and the 2025 way when it doesn't. Pick one version instead to check that your server supports it. See [Protocol versions](#protocol-versions).
 - **Connection panel:** shows whether you're connected:
   - Not connected, Connecting… or Connected
@@ -211,7 +212,8 @@ A remote server, with only lint, failing on warnings:
 | `command` | Command that starts a stdio server, e.g. `node dist/index.js`. Split on spaces and run without a shell; use a script if an argument has a space in it. |
 | `url`, `sse`, `headers` | A remote server instead: its URL, `sse: true` for the legacy transport, and one `Name: value` header per line |
 | `env`, `cwd` | One `KEY=VALUE` per line for a stdio server, and its working directory. The server doesn't see the step's `env:`, apart from `PATH`, `HOME` and a few others, so put what it needs here. |
-| `checks` | Any of `lint`, `smoke`, `diff`, `eval`. Left empty: `lint` and `smoke`, plus `diff` when the lockfile exists, plus `eval` when the cases file exists and `anthropic-api-key` is set |
+| `checks` | Any of `lint`, `smoke`, `diff`, `eval`, `registry`, `spec`. Left empty: `lint` and `smoke`, plus `diff` when the lockfile exists, plus `eval` when the cases file exists and `anthropic-api-key` is set. `registry` and [`spec`](#check-the-2026-07-28-rules) run only when listed. |
+| `spec-fail-on` | For `spec`: `error` (default, a MUST the server breaks), `warn` (a SHOULD), `info` or `never` |
 | `lockfile`, `diff-fail-on` | For `diff`: the lockfile (default `mcp-tools.lock.json`), and `breaking` (default), `warn`, `info` or `never` |
 | `lint-fail-on` | `error` (default), `warn`, `info` or `never` |
 | `max-tokens`, `max-tool-tokens` | A [token budget](#token-budget) for the whole tool list, and for any one tool. lint fails when either is exceeded. |
@@ -223,7 +225,7 @@ A remote server, with only lint, failing on warnings:
 | `timeout` | Milliseconds for connecting, listing tools, or one tool call (default 30000) |
 | `protocol` | `auto` (default) or one [protocol version](#protocol-versions) the server must support, such as `2026-07-28` |
 
-The outputs `lint`, `smoke`, `diff` and `eval` are `passed`, `failed`, `error` (it couldn't run) or `skipped`. Every check runs even when an earlier one fails, and the step fails if any does.
+The outputs `lint`, `smoke`, `diff`, `eval`, `registry` and `spec` are `passed`, `failed`, `error` (it couldn't run) or `skipped`. Every check runs even when an earlier one fails, and the step fails if any does.
 
 By default the smoke test only calls tools marked read-only, with made-up arguments. If the server in CI holds anything you care about, list the tools to run in `tools`.
 
@@ -484,6 +486,56 @@ It checks the fields the registry requires (a reverse-DNS `name`, a `description
 - remote URLs that aren't https
 
 `--start` runs each npm and PyPI package, and connects to each remote, exactly as the entry says, and lists the tools. It runs the package, so use it on your own servers or ones you trust. It never starts a command that would run a different package from the one named. Pass any keys a server needs with `--env` or `--header`. In the [GitHub Action](#github-action), add `registry` to `checks`; it needs no `command` or `url`.
+
+## Check the 2026-07-28 rules
+
+Protocol version 2026-07-28 adds rules a server has to follow: answer `server/discover`, put `resultType` on every result and cache hints on the list results, reject a version or method it doesn't support with the right error, and, over HTTP, reject a request whose headers contradict its body. Servers built on an SDK that supports 2026-07-28 mostly get these right; a server written by hand, or one behind a gateway, may not. `spec` checks them:
+
+```bash
+npx mcp-master-tester spec -- node dist/index.js
+npx mcp-master-tester spec --url http://localhost:3000/mcp
+```
+
+```text
+mcp-master-tester spec · my-server v1.2.0 · Streamable HTTP · protocol 2026-07-28
+
+  error  tools/list  result has no ttlMs and no cacheScope. Add ttlMs (how many milliseconds a client
+                     may reuse it; 0 for never) and cacheScope ("private" if it differs per user).
+  error  headers     accepted a request whose Mcp-Method header ("tools/list") contradicts its body
+                     ("server/discover"). Check the Mcp-Method, Mcp-Name and MCP-Protocol-Version
+                     headers against the body, and reject a mismatch.
+
+Checked against 2026-07-28 with 10 requests; no tool was called.
+✖ failed: 2 errors, 0 warnings, 0 info. Failing on: error.
+```
+
+It calls no tools. It asks what any client would (`server/discover`, and each list the server declares, `tools/list` twice), then sends a few requests that are wrong on purpose, to see that the server rejects them. None of them can change anything:
+- a request for protocol version `1999-01-01`
+- a method that doesn't exist
+- a resource that doesn't exist
+- over HTTP, a request whose `Mcp-Method` header says `tools/list` while its body says `server/discover`
+
+On stdio these go to a second copy of the server, so the version probe is the first thing it hears, as it would be from a client with a version the server lacks.
+
+| Rule | Level | From the spec |
+|---|---|---|
+| The server supports 2026-07-28 | error | Versioning |
+| `server/discover` answers with `supportedVersions` and `capabilities` | error | Discovery (MUST) |
+| `server/discover` names the server in `_meta` `io.modelcontextprotocol/serverInfo` | warn | Discovery (SHOULD) |
+| Every result has `resultType` | error | Results (MUST) |
+| `server/discover`, the list results and `resources/read` carry `ttlMs` (0 or more) and `cacheScope` (`public` or `private`) | error | Caching (MUST) |
+| `tools/list` comes back the same, in the same order, when asked twice | warn | Tools (SHOULD) |
+| An unsupported version gets `-32022` with `data.supported`, and HTTP 400 | error | Versioning, Streamable HTTP (MUST) |
+| An unknown method gets `-32601`, and HTTP 404 | error | Streamable HTTP (MUST) |
+| A header that contradicts the body gets HTTP 400 and `-32020` (HeaderMismatch) | error | Streamable HTTP (MUST) |
+| A missing resource gets `-32602`, not the older `-32002` | warn | Resources |
+| No `notifications/message` unless the request asked for a log level | error | Logging (MUST NOT) |
+| No `Mcp-Session-Id` header | warn | Streamable HTTP |
+| Deprecated features in use: the `logging` capability, the HTTP+SSE transport | info | Deprecated |
+
+A server that speaks only 2025 versions gets a single error saying so; `--fail-on never` reports without failing. `--fail-on warn` also fails on the SHOULD rules. In the [GitHub Action](#github-action), add `spec` to `checks`.
+
+`spec` covers what a server author most often gets wrong, with a fix for each, on stdio as well as HTTP. For a full conformance run over HTTP, the MCP project's own [conformance suite](https://github.com/modelcontextprotocol/conformance) tests many more scenarios.
 
 ## Alternatives
 

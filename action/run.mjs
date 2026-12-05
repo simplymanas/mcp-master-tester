@@ -1,7 +1,7 @@
 // MCP Master Tester — GitHub Action entry point (action.yml at the repo root runs this).
 // Author: @simplymanas
 //
-// Turns the action's inputs into `cli.js lint`, `smoke`, `diff`, `eval` and `registry` runs with --format github, passes
+// Turns the action's inputs into `cli.js lint`, `smoke`, `diff`, `eval`, `registry` and `spec` runs with --format github, passes
 // their output through (so the annotations appear on the run), and writes a job summary and the
 // step outputs. Not part of the npm package. The pure functions are exported for test/action.test.js.
 
@@ -14,7 +14,7 @@ const LINT_FAIL = ['error', 'warn', 'info', 'never'];
 const SMOKE_FAIL = ['fail', 'warn', 'skip', 'never'];
 const DIFF_FAIL = ['breaking', 'warn', 'info', 'never'];
 const EVAL_FAIL = ['fail', 'never'];
-const CHECKS = ['lint', 'smoke', 'diff', 'eval', 'registry'];
+const CHECKS = ['lint', 'smoke', 'diff', 'eval', 'registry', 'spec'];
 const MAX_ROWS = 50;
 
 export class InputError extends Error {}
@@ -38,7 +38,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
   };
 
   const checks = items('CHECKS').map((c) => c.toLowerCase());
-  for (const c of checks) if (!CHECKS.includes(c)) throw new InputError(`checks can only list lint, smoke, diff, eval and registry (got "${c}")`);
+  for (const c of checks) if (!CHECKS.includes(c)) throw new InputError(`checks can only list lint, smoke, diff, eval, registry and spec (got "${c}")`);
   const lockfile = get('LOCKFILE') || 'mcp-tools.lock.json';
   const cases = get('EVAL_CASES') || 'mcp-evals.json';
   const apiKey = get('ANTHROPIC_API_KEY');
@@ -101,6 +101,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
     // The keys go to the eval run only, as the variables the SDKs read.
     runs.push({ check: 'eval', argv: ['eval', ...common, ...tail(opts)], env: { ANTHROPIC_API_KEY: apiKey, ...(openaiKey ? { OPENAI_API_KEY: openaiKey } : {}) } });
   }
+  if (wanted.includes('spec')) runs.push({ check: 'spec', argv: ['spec', ...common, '--fail-on', oneOf('SPEC_FAIL_ON', LINT_FAIL, 'error'), ...tail([])] });
   if (wanted.includes('registry')) {
     const opts = ['--fail-on', oneOf('REGISTRY_FAIL_ON', LINT_FAIL, 'error'), ...(bool('REGISTRY_START') ? ['--start'] : [])];
     // No --timeout: the registry command's own default allows for downloading each package first.
@@ -176,7 +177,7 @@ async function main() {
     console.log(`::error title=MCP Master Tester::${err.message}`);
     return 2;
   }
-  const results = { lint: 'skipped', smoke: 'skipped', diff: 'skipped', eval: 'skipped', registry: 'skipped' };
+  const results = { lint: 'skipped', smoke: 'skipped', diff: 'skipped', eval: 'skipped', registry: 'skipped', spec: 'skipped' };
   let worst = 0;
   for (const { check, argv, env } of runs) {
     console.log(`::group::MCP ${check}`);

@@ -32,9 +32,10 @@ inputs:
     required: false
   checks:
     description: >-
-      Which checks to run, comma-separated: lint, smoke, diff, eval, registry. Left empty, it runs
+      Which checks to run, comma-separated: lint, smoke, diff, eval, registry, spec. Left empty, it runs
       lint and smoke, plus diff when the lockfile exists, plus eval when the cases file exists and
-      anthropic-api-key is set. registry runs only when listed, and needs no command or url.
+      anthropic-api-key is set. registry runs only when listed, and needs no command or url. spec
+      (the rules of MCP protocol version 2026-07-28) runs only when listed.
     required: false
     default: ''
   lint-fail-on:
@@ -129,6 +130,10 @@ inputs:
     description: For the registry check, the server.json to check.
     required: false
     default: server.json
+  spec-fail-on:
+    description: Fail on spec findings at this level or worse. error (a MUST the server breaks), warn (a SHOULD), info or never.
+    required: false
+    default: error
   registry-fail-on:
     description: Fail on registry findings at this level or worse. error, warn, info or never.
     required: false
@@ -167,6 +172,9 @@ outputs:
   registry:
     description: passed, failed, error (couldn't run) or skipped
     value: ${{ steps.run.outputs.registry }}
+  spec:
+    description: passed, failed, error (couldn't run) or skipped
+    value: ${{ steps.run.outputs.spec }}
 
 runs:
   using: composite
@@ -214,6 +222,7 @@ runs:
         MMT_EVAL_PASS_RATE: ${{ inputs.eval-pass-rate }}
         MMT_EVAL_FAIL_ON: ${{ inputs.eval-fail-on }}
         MMT_SERVER_JSON: ${{ inputs.server-json }}
+        MMT_SPEC_FAIL_ON: ${{ inputs.spec-fail-on }}
         MMT_REGISTRY_FAIL_ON: ${{ inputs.registry-fail-on }}
         MMT_REGISTRY_START: ${{ inputs.registry-start }}
         MMT_TIMEOUT: ${{ inputs.timeout }}
