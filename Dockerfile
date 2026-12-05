@@ -8,7 +8,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
 # Copy only what the npm package publishes.
-COPY cli.js server.js ./
+COPY cli.js server.js record.js ./
 COPY public ./public
 
 USER node

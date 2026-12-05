@@ -70,3 +70,11 @@ test('the page loads nothing from other hosts', () => {
   const css = readFileSync(path.join(root, 'public/style.css'), 'utf8');
   assert.doesNotMatch(css, /@import|url\(\s*['"]?(?:https?:)?\/\//i, 'style.css must not load remote fonts or styles');
 });
+
+test('the Docker image copies every file the npm package publishes', () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const copied = readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n')
+    .filter((l) => /^COPY\s/.test(l) && !/package(-lock)?\.json/.test(l))
+    .flatMap((l) => l.replace(/^COPY\s+/, '').split(/\s+/).slice(0, -1));
+  assert.deepEqual(pkg.files.filter((f) => !copied.includes(f)), [], 'add it to a COPY line in the Dockerfile');
+});
