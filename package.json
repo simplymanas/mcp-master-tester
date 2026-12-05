@@ -9,6 +9,7 @@
   "files": [
     "cli.js",
     "server.js",
+    "record.js",
     "public"
   ],
   "scripts": {

@@ -6,7 +6,7 @@ import { esc, SECRET_RE, formFields } from './forms.js';
 import { planSmoke, runSmoke, countSmoke } from './smoke.js';
 import { profilesFromConfig } from './config-import.js';
 import { PROTOCOL_VERSIONS } from './protocol.js';
-import { newStats, recordEvent, summarize, CONTEXT_WINDOW } from './stats.js';
+import { newStats, recordEvent, summarize, readRecording, CONTEXT_WINDOW } from './stats.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -32,6 +32,8 @@ const state = {
   badErrors: {},          // tool name -> text of an isError result with no useful message, for lint
   pending: new Map(),     // rpc correlation for latency
   stats: newStats(),      // what this session's traffic says about tool use (Stats tab)
+  recording: null,        // a recording opened in the Stats tab: { name, rec }, read in the browser only
+  recordingError: null,   // why the last file opened there couldn't be shown
   logFilters: { rpc: true, stderr: true, log: true },
 };
 
@@ -728,15 +730,38 @@ const share = (x) => (x >= 0.1 ? `${Math.round(x * 100)}%` : x > 0 && x < 0.001 
 const duration = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${Math.floor(ms / 3600000)} h ${Math.round((ms % 3600000) / 60000)} min`);
 
 function statsHtml() {
-  const s = summarize(state.stats, state.tools);
-  if (!state.session && !s.requests) return '<div class="empty">Not connected.</div>';
+  const error = state.recordingError ? `<div class="error-box">${esc(state.recordingError)}</div>` : '';
+  return error + statsBody();
+}
+
+function statsBody() {
+  const view = state.recording
+    ? { stats: state.recording.rec.stats, tools: state.recording.rec.tools, live: false }
+    : { stats: state.stats, tools: state.tools, live: true };
+  const s = summarize(view.stats, view.tools);
+  const open = '<button class="btn tiny" data-act="openrec" title="A file saved by mcp-master-tester record. It is read here in the browser and sent nowhere.">Open a recording…</button>';
+  if (view.live && !state.session && !s.requests) {
+    return `<div class="empty">Not connected.<p>Connect to a server to count this session, or ${open}</p>
+      <p class="hint">Make a recording of a real client's session with <code>npx -y mcp-master-tester record -- &lt;server command&gt;</code> in the client's config.</p></div>`;
+  }
   const win = `${num(CONTEXT_WINDOW / 1000)}k`;
-  const unused = state.tools.filter((t) => s.neverCalled.includes(t.name));
+  const unused = view.tools.filter((t) => s.neverCalled.includes(t.name));
   const unusedTokens = unused.length ? toolListSize(unused).tokens : 0;
   const tile = (value, label, sub = '') => `<div class="stat"><strong>${value}</strong><span>${label}</span>${sub ? `<span class="hint">${sub}</span>` : ''}</div>`;
   const ms = (v) => (v === null ? '–' : num(v));
-  return `<h1 class="d-title">Session stats</h1>
-    <p class="hint">What this session's traffic says about how the tools were used, smoke-test calls included. Tokens are estimated as characters ÷ 4, as lint does. Nothing leaves this machine.</p>
+  const r = state.recording?.rec;
+  const toolName = (name) => (view.live && state.tools.some((t) => t.name === name)
+    ? `<button class="link" data-act="opentool" data-name="${esc(name)}">${esc(name)}</button>` : `<code>${esc(name)}</code>`);
+  const head = view.live
+    ? `<h1 class="d-title">Session stats</h1>
+    <div class="badges">${open}</div>
+    <p class="hint">What this session's traffic says about how the tools were used, smoke-test calls included. Tokens are estimated as characters ÷ 4, as lint does. Nothing leaves this machine.</p>`
+    : `<h1 class="d-title">Recording: ${esc(state.recording.name)}</h1>
+    <div class="badges">${r.server ? `<span class="badge ok">${esc(r.server.name)}${r.server.version ? ` v${esc(r.server.version)}` : ''}</span>` : ''}${r.protocolVersion ? `<span class="badge info">protocol ${esc(r.protocolVersion)}</span>` : ''}${r.meta?.startedAt ? `<span class="badge">${esc(new Date(r.meta.startedAt).toLocaleString())}</span>` : ''}
+      ${open}<button class="btn tiny" data-act="closerec">Back to this session</button></div>
+    <p class="hint">A session saved by <code>mcp-master-tester record</code>${r.meta?.command ? `, running <code>${esc(r.meta.command.join(' '))}</code>` : ''}. Read in this browser only. Tokens are estimated as characters ÷ 4, as lint does.</p>
+    ${r.raw ? `<p class="hint warn-text">${num(r.raw)} line${r.raw === 1 ? '' : 's'} on stdin or stdout ${r.raw === 1 ? "wasn't" : "weren't"} JSON-RPC. A server that prints anything else to stdout can break its client.</p>` : ''}`;
+  return `${head}
     <div class="stat-tiles">
       ${tile(num(s.toolCalls), 'tool calls', `${num(s.toolErrors)} failed${s.waiting ? ` · ${num(s.waiting)} waiting` : ''}`)}
       ${tile(`~${num(s.definitionTokens)}`, 'tokens of tool definitions', `${share(s.windowShare.definitions)} of a ${win} window, on every model request`)}
@@ -745,14 +770,14 @@ function statsHtml() {
     </div>
     ${s.byTool.length ? `<div class="section"><div class="section-head"><h3>Tools called</h3></div><div class="section-body">
       <table class="grid stats-table"><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">p50 / p95 ms</th><th class="num">Result tokens, average</th><th class="num">Largest</th></tr>
-      ${s.byTool.map((t) => `<tr><td><button class="link" data-act="opentool" data-name="${esc(t.name)}">${esc(t.name)}</button>${t.inputRounds ? ` <span class="badge info" title="Rounds where the server asked for input first (input_required)">${num(t.inputRounds)} input</span>` : ''}</td>
+      ${s.byTool.map((t) => `<tr><td>${toolName(t.name)}${t.inputRounds ? ` <span class="badge info" title="Rounds where the server asked for input first (input_required)">${num(t.inputRounds)} input</span>` : ''}</td>
         <td class="num">${num(t.calls)}</td><td class="num">${t.errors ? `<span class="badge err">${num(t.errors)}</span>` : '0'}</td>
         <td class="num">${ms(t.p50)} / ${ms(t.p95)}</td><td class="num">~${num(t.avgTokens)}</td><td class="num">~${num(t.maxTokens)}</td></tr>`).join('')}
-      </table></div></div>` : '<p class="hint">No tool has been called yet. Run one from the Tools tab, or run the smoke test.</p>'}
-    ${unused.length && s.toolCalls ? `<div class="section"><div class="section-head"><h3>Not called (${num(unused.length)} of ${num(state.tools.length)})</h3></div><div class="section-body">
+      </table></div></div>` : (view.live ? '<p class="hint">No tool has been called yet. Run one from the Tools tab, or run the smoke test.</p>' : '<p class="hint">No tool was called in this recording.</p>')}
+    ${unused.length && s.toolCalls ? `<div class="section"><div class="section-head"><h3>Not called (${num(unused.length)} of ${num(view.tools.length)})</h3></div><div class="section-body">
       <p class="hint">Their definitions still cost ~${num(unusedTokens)} tokens on every model request. In a real session, tools a model never calls are the first to leave out of a client's allowlist.</p>
-      <div class="badges">${unused.map((t) => `<button class="badge link" data-act="opentool" data-name="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div></div></div>` : ''}
-    ${s.byMethod.length ? `<div class="section"><div class="section-head"><h3>Requests</h3><span class="spacer"></span><button class="btn tiny" data-act="resetstats" title="Start counting again from now">Reset</button></div><div class="section-body">
+      <div class="badges">${unused.map((t) => (view.live ? `<button class="badge link" data-act="opentool" data-name="${esc(t.name)}">${esc(t.name)}</button>` : `<span class="badge">${esc(t.name)}</span>`)).join('')}</div></div></div>` : ''}
+    ${s.byMethod.length ? `<div class="section"><div class="section-head"><h3>Requests</h3><span class="spacer"></span>${view.live ? '<button class="btn tiny" data-act="resetstats" title="Start counting again from now">Reset</button>' : ''}</div><div class="section-body">
       <table class="grid"><tr><th>Method</th><th class="num">Requests</th><th class="num">Errors</th></tr>
       ${s.byMethod.map((m) => `<tr><td><code>${esc(m.method)}</code></td><td class="num">${num(m.requests)}</td><td class="num">${num(m.errors)}</td></tr>`).join('')}</table></div></div>` : ''}`;
 }
@@ -1063,6 +1088,17 @@ $('#tabs').addEventListener('click', (e) => {
   state.tab = b.dataset.tab; state.selected = null; state.draft = null; render();
 });
 $('#search').addEventListener('input', render);
+// A recording is read here, in the browser; it is never sent to the backend or anywhere else.
+$('#recordingFile').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  const rec = readRecording(await file.text());
+  state.recordingError = rec.messages ? null : `${file.name} has no JSON-RPC messages. Make a recording with: npx -y mcp-master-tester record -- <server command>`;
+  if (rec.messages) state.recording = { name: file.name, rec };
+  state.tab = 'stats'; state.selected = null;
+  render();
+});
 $('#itemList').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-key]'); if (!li) return;
   state.selected = li.dataset.key; state.draft = null; render();
@@ -1073,6 +1109,8 @@ $('#detail').addEventListener('click', async (e) => {
   if (act === 'smoke') return runSmokeTest();
   if (act === 'opentool') { state.tab = 'tools'; state.selected = e.target.dataset.name; state.draft = null; return render(); }
   if (act === 'resetstats') { state.stats = newStats(); return render(); }
+  if (act === 'openrec') return $('#recordingFile').click();
+  if (act === 'closerec') { state.recording = null; return render(); }
   const item = currentItem();
   const key = item && `${state.tab}:${item.key}`;
   if (act === 'run' || act === 'read') execute();

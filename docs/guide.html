@@ -63,6 +63,7 @@
       </li>
       <li><a href="#registry">Registry entry check</a></li>
       <li><a href="#spec">2026-07-28 spec check</a></li>
+      <li><a href="#record">Record a real session</a></li>
       <li><a href="#ci">GitHub Actions</a>
         <ul>
           <li><a href="#ci-docker">Docker image</a></li>
@@ -406,6 +407,17 @@ npx mcp-master-tester spec --url http://localhost:3000/mcp</code></pre>
         </table>
       </div>
       <p>A server that speaks only 2025 versions gets one error saying so. In the GitHub Action, add <code>spec</code> to <code>checks</code>, and set <code>spec-fail-on</code> for the level. For a full conformance run over HTTP, the MCP project's own <a href="https://github.com/modelcontextprotocol/conformance" target="_blank" rel="noopener">conformance suite</a> tests many more scenarios.</p>
+    </section>
+
+    <section id="record">
+      <h2>Record a real session</h2>
+      <p>Lint sees the tool definitions; a real session shows what a model does with them. <code>record</code> sits between a client (Claude Code, Cursor, Claude Desktop) and a stdio server: it passes every message through unchanged and saves each one to a file. Put it in front of the server's command in the client's config:</p>
+      <pre><code>"my-server": {
+  "command": "npx",
+  "args": ["-y", "mcp-master-tester", "record", "--", "node", "/path/to/dist/index.js"]
+}</code></pre>
+      <p>Use the client as usual. Each session goes to a new file in <code>~/.mcp-master-tester/recordings/</code> (or <code>--out &lt;file&gt;</code>). Then <code>npx mcp-master-tester stats &lt;file&gt;</code> shows, for each tool, the calls, failures, median and 95th-percentile time, and the tokens its results add to the context, next to what the tool definitions cost on every request, and lists the tools never called. <code>--format json</code> gives the same numbers for a script, and the web UI's Stats tab opens the same file with <strong>Open a recording</strong>.</p>
+      <p>The file holds what the client and server exchanged, real data included. It is readable by you only, values of arguments named like keys or tokens are masked, and nothing is sent anywhere: delete it when you're done. For a remote server, connect the web UI and use the Stats tab.</p>
     </section>
 
     <section id="ci">

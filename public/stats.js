@@ -117,3 +117,56 @@ export function summarize(stats, tools = []) {
     neverCalled: tools.map((t) => t.name).filter((n) => !called.has(n)),
   };
 }
+
+/**
+ * Read a recording made by `mcp-master-tester record`: one JSON object per line.
+ * Returns the stats, the tool list the server gave (the last listing, all its pages), what the server
+ * said about itself, and the recording's own first and last lines. Lines that don't parse are counted.
+ */
+export function readRecording(text) {
+  const lines = String(text).split('\n').filter((l) => l.trim());
+  let meta = null, end = null, bad = 0, raw = 0;
+  const entries = [];
+  for (const line of lines) {
+    let e;
+    try { e = JSON.parse(line); } catch { bad++; continue; }
+    if (!e || typeof e !== 'object') { bad++; continue; }
+    if (e.type === 'meta' && !meta) meta = e;
+    else if (e.type === 'end') end = e;
+    else if (e.type === 'raw') raw++;
+    else if (e.type === 'rpc' && e.msg && typeof e.msg === 'object') entries.push(e);
+  }
+  const startedAt = meta?.startedAt ?? entries[0]?.ts ?? Date.now();
+  const stats = newStats(startedAt);
+  // Which of our requests each answer belongs to, to find the tool list and the server's details.
+  const asked = new Map();
+  let tools = [], listing = [], server = null, protocolVersion = null;
+  for (const e of entries) {
+    recordEvent(stats, e);
+    const m = e.msg;
+    if (e.dir === 'out' && m.method && m.id !== undefined) { asked.set(m.id, m); continue; }
+    if (e.dir !== 'in' || m.method || !asked.has(m.id) || !m.result) continue;
+    const req = asked.get(m.id);
+    asked.delete(m.id);
+    if (req.method === 'initialize') {
+      server = m.result.serverInfo ?? server;
+      protocolVersion = m.result.protocolVersion ?? protocolVersion;
+    } else if (req.method === 'server/discover') {
+      server = m.result._meta?.['io.modelcontextprotocol/serverInfo'] ?? server;
+      protocolVersion = req.params?._meta?.['io.modelcontextprotocol/protocolVersion'] ?? protocolVersion;
+    } else if (req.method === 'tools/list' && Array.isArray(m.result.tools)) {
+      // A listing without a cursor starts over; one with a cursor continues it.
+      listing = req.params?.cursor ? [...listing, ...m.result.tools] : [...m.result.tools];
+      tools = listing;
+    }
+  }
+  // On 2026-07-28 there is no initialize: the version each request carries is the one in use.
+  if (!protocolVersion) protocolVersion = entries.find((e) => e.dir === 'out' && e.msg.params?._meta?.['io.modelcontextprotocol/protocolVersion'])?.msg.params._meta['io.modelcontextprotocol/protocolVersion'] ?? null;
+  if (end?.ts) stats.lastAt = Math.max(stats.lastAt, end.ts);
+  return {
+    meta, end, stats, tools,
+    server: server && typeof server === 'object' ? { name: String(server.name ?? ''), version: String(server.version ?? '') } : null,
+    protocolVersion: typeof protocolVersion === 'string' ? protocolVersion : null,
+    messages: entries.length, raw, bad,
+  };
+}

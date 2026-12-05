@@ -28,6 +28,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 ## Features
 
 - **Every transport:** stdio, Streamable HTTP and SSE. The Node backend proxies all traffic, so remote servers don't hit browser CORS limits.
+- **Record a real session:** `record` sits between a client such as Claude Code and a stdio server, and `stats` shows how the session used the tools: calls, failures, timings, the tokens each tool's results add, and the tools never called. See [Record a real session](#record-a-real-session).
 - **Spec check for 2026-07-28:** `spec` checks that a server follows the new version's rules (`server/discover`, `resultType`, cache hints, how it rejects a wrong version, method or header), with no tool called. See [Check the 2026-07-28 rules](#check-the-2026-07-28-rules).
 - **Every protocol version, including 2026-07-28:** it asks the server with `server/discover` first and connects without the old `initialize` handshake when the server supports 2026-07-28, and the 2025 way when it doesn't. Pick one version instead to check that your server supports it. See [Protocol versions](#protocol-versions).
 - **Connection panel:** shows whether you're connected:
@@ -93,6 +94,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - the tokens each tool's results add to the context, on average and at most, next to what the tool definitions cost on every request (as a share of a 200k window)
   - the tools never called, and what their definitions cost
   - every request by method, with a **Reset** to count from now. Nothing is stored or sent anywhere.
+  - **Open a recording** shows a session saved by [`record`](#record-a-real-session) the same way, read in the browser only
 - **Breaking changes:** a [lockfile](#breaking-changes) of your tools, and `diff` in CI to flag what would break callers.
 - **Profiles:** saved in your browser. Secrets are never stored, so the app asks for them when you connect. **Import** turns the `mcpServers` JSON from Claude Desktop, Cursor or VS Code into profiles, leaving out secret values.
 - **No build step:** Express on the backend and plain JavaScript in the browser. Light and dark themes follow your system setting, or pick one with the button at the top right; the choice is remembered. The ⓘ button next to it shows the version and project links, and the layout works on phone-sized screens.
@@ -547,6 +549,50 @@ On stdio these go to a second copy of the server, so the version probe is the fi
 A server that speaks only 2025 versions gets a single error saying so; `--fail-on never` reports without failing. `--fail-on warn` also fails on the SHOULD rules. In the [GitHub Action](#github-action), add `spec` to `checks`.
 
 `spec` covers what a server author most often gets wrong, with a fix for each, on stdio as well as HTTP. For a full conformance run over HTTP, the MCP project's own [conformance suite](https://github.com/modelcontextprotocol/conformance) tests many more scenarios.
+
+## Record a real session
+
+Lint sees the tool definitions; a real session shows what a model does with them. `record` sits between a client (Claude Code, Cursor, Claude Desktop) and a stdio server: it passes every message through unchanged and saves each one to a file. Put it in front of the server's command in the client's config:
+
+```json
+{
+  "mcpServers": {
+    "my-server": {
+      "command": "npx",
+      "args": ["-y", "mcp-master-tester", "record", "--", "node", "/path/to/dist/index.js"]
+    }
+  }
+}
+```
+
+Use the client as usual. Each session goes to a new file in `~/.mcp-master-tester/recordings/` (or `--out <file>`), and the path is printed on stderr. Then:
+
+```bash
+npx mcp-master-tester stats ~/.mcp-master-tester/recordings/2026-12-05-140212-node-index.jsonl
+```
+
+```text
+mcp-master-tester stats · 2026-12-05-140212-node-index.jsonl
+my-server 1.4.0 · protocol 2025-11-25 · 38 min · 214 requests
+
+Tool calls:       212, 9 failed
+Tool definitions: ~41,200 tokens (21% of a 200k window), on every model request
+Tool results:     ~186,000 tokens (93% of a 200k window), added once each
+
+Tool            Calls  Failed  p50 / p95 ms  Avg tokens  Largest
+search_issues      64       0     220 / 900     ~4,100   ~9,800
+get_issue          58       2      90 / 310     ~1,200   ~3,400
+
+Not called (27 of 41), ~12,300 tokens of definitions on every request:
+  archive_issue, admin_set_role, ...
+```
+
+- **Tool results fill the context too.** Lint never sees them; here each tool's average and largest result shows which tools need a smaller answer, a limit or a fields parameter.
+- **Tools never called** still cost their definitions on every request. They are the first to leave out of a client's allowlist.
+- **Lines that aren't JSON-RPC** are counted: a server that prints anything else to stdout can break its client.
+- `--format json` gives the same numbers for a script. In the web UI, the **Stats** tab opens the same file with **Open a recording**, and shows the live session's numbers the same way.
+
+The file holds what the client and server exchanged, real data included. It is created readable by you only, values of arguments named like keys or tokens are masked in its first line, and nothing is ever sent anywhere: delete the file when you're done. `record` works with stdio servers; for a remote server, connect the web UI to it and use the Stats tab.
 
 ## Alternatives
 

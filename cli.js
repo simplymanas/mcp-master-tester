@@ -8,6 +8,8 @@
 //   mcp-master-tester eval [...]      check that a model picks the right tool for each test request
 //   mcp-master-tester registry [...]  check a server.json and the command it gives clients
 //   mcp-master-tester spec [...]      check the server against the rules of MCP protocol version 2026-07-28
+//   mcp-master-tester record [...]    sit between a client and a stdio server and save the session to a file
+//   mcp-master-tester stats <file>    how a recorded session used the tools
 // lint, smoke, diff, eval and registry exit non-zero on findings, for CI.
 // Author: @simplymanas
 
@@ -18,6 +20,8 @@ import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@mode
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { versionNegotiation, protocolOptions, PROTOCOL_HELP } from './public/protocol.js';
 import { checkSpec, requestMeta, PROBES, SPEC_VERSION } from './public/spec.js';
+import { readRecording, summarize, CONTEXT_WINDOW } from './public/stats.js';
+import { record } from './record.js';
 import { lintTools, toolListSize, sizeLines } from './public/lint.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
@@ -41,6 +45,11 @@ Usage:
                                                   MCP Registry, and the command it gives clients
   mcp-master-tester spec     [options] <server>   Check the server against the rules of MCP protocol
                                                   version 2026-07-28 (calls no tools)
+  mcp-master-tester record   [--out <file>] -- <command> [args...]
+                                                  Put this in front of a stdio server in a client's
+                                                  config: it passes everything through and saves the
+                                                  session to a file, for stats
+  mcp-master-tester stats    [options] <file>     How a recorded session used the tools
 
 <server> is one of:
   -- <command> [args...]   A stdio server, for example: -- node dist/index.js
@@ -114,6 +123,17 @@ spec options (sends no tools/call; a few requests are wrong on purpose, to see t
                         or never
   --show-info           Also list info findings in text output
 
+record (stdio only; nothing else changes for the client or the server):
+  --out <file>          Where to save the session (default: a new file in
+                        ~/.mcp-master-tester/recordings)
+  In a client's config, put "npx -y mcp-master-tester record --" in front of the server's command.
+  The file holds what the client and server exchanged, real data included. It is readable by you
+  only and never sent anywhere; delete it when you're done.
+
+stats options:
+  --format <format>     text (default) or json
+  Open the same file in the web UI's Stats tab for the same view.
+
 registry options (no server needed; reads server.json, or the published entry with --name):
   --name <name>         Check the entry published in the official MCP Registry, such as
                         io.github.you/your-server, instead of a local file
@@ -140,6 +160,8 @@ Examples:
   npx mcp-master-tester registry server.json --start
   npx mcp-master-tester registry --name io.github.you/your-server
   npx mcp-master-tester spec --url http://localhost:3000/mcp
+  npx -y mcp-master-tester record -- node dist/index.js      (as the command in a client's config)
+  npx mcp-master-tester stats ~/.mcp-master-tester/recordings/2026-12-05-140212-node-index.jsonl
 `;
 
 class UsageError extends Error {}
@@ -1079,9 +1101,91 @@ const runSpec = (argv) => runCommand('spec', argv, {
   return failed ? 1 : 0;
 });
 
+// ---------- record and stats ----------
+
+async function runRecord(argv) {
+  const at = argv.indexOf('--');
+  const own = at === -1 ? argv : argv.slice(0, at);
+  const command = at === -1 ? [] : argv.slice(at + 1);
+  let values;
+  try {
+    ({ values } = parseArgs({ args: own, options: { out: { type: 'string' }, cwd: { type: 'string' }, help: { type: 'boolean', short: 'h', default: false } } }));
+    if (values.help) { console.log(HELP); return 0; }
+    if (!command.length) throw new UsageError('No server given: put its command after "--", for example: record -- node dist/index.js');
+  } catch (err) {
+    if (!(err instanceof UsageError) && !(err instanceof TypeError)) throw err;
+    console.error(`mcp-master-tester record: ${err.message}\nRun "mcp-master-tester record --help" for usage.`);
+    return 2;
+  }
+  // stdout carries the server's answers to the client, so everything else goes to stderr.
+  return record({ command, file: values.out, cwd: values.cwd, version: VERSION });
+}
+
+const num = (n) => n.toLocaleString('en-US');
+const pctOf = (x) => (x >= 0.1 ? `${Math.round(x * 100)}%` : x > 0 && x < 0.001 ? 'under 0.1%' : `${(x * 100).toFixed(1)}%`);
+const lasted = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.floor(ms / 60000)} min` : `${Math.floor(ms / 3600000)} h ${Math.round((ms % 3600000) / 60000)} min`);
+
+function statsText(file, rec, s) {
+  const win = `${num(CONTEXT_WINDOW / 1000)}k`;
+  const server = rec.server ? `${rec.server.name}${rec.server.version ? ` ${rec.server.version}` : ''}` : (rec.meta?.command ?? []).join(' ') || 'unknown server';
+  const lines = [
+    `mcp-master-tester stats · ${file}`,
+    `${server}${rec.protocolVersion ? ` · protocol ${rec.protocolVersion}` : ''} · ${lasted(s.durationMs)} · ${plural(s.requests, 'request')}`,
+    '',
+    `Tool calls:       ${num(s.toolCalls)}, ${num(s.toolErrors)} failed${s.waiting ? `, ${num(s.waiting)} unanswered` : ''}`,
+    `Tool definitions: ~${num(s.definitionTokens)} tokens (${pctOf(s.windowShare.definitions)} of a ${win} window), on every model request`,
+    `Tool results:     ~${num(s.resultTokens)} tokens (${pctOf(s.windowShare.results)} of a ${win} window), added once each`,
+  ];
+  if (s.byTool.length) {
+    const rows = s.byTool.map((t) => [t.name, num(t.calls), num(t.errors), `${t.p50 ?? '-'} / ${t.p95 ?? '-'}`, `~${num(t.avgTokens)}`, `~${num(t.maxTokens)}`]);
+    const head = ['Tool', 'Calls', 'Failed', 'p50 / p95 ms', 'Avg tokens', 'Largest'];
+    const width = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+    const row = (r) => r.map((c, i) => (i === 0 ? c.padEnd(width[i]) : c.padStart(width[i]))).join('  ').trimEnd();
+    lines.push('', row(head), ...rows.map(row));
+  } else {
+    lines.push('', 'No tool was called.');
+  }
+  if (s.neverCalled.length && rec.tools.length) {
+    const unused = rec.tools.filter((t) => s.neverCalled.includes(t.name));
+    lines.push('', `Not called (${num(unused.length)} of ${num(rec.tools.length)}), ~${num(toolListSize(unused).tokens)} tokens of definitions on every request:`, `  ${s.neverCalled.join(', ')}`);
+  }
+  if (rec.raw) lines.push('', `${plural(rec.raw, 'line')} on stdin or stdout ${rec.raw === 1 ? "wasn't" : "weren't"} JSON-RPC. A server that prints anything else to stdout can break its client.`);
+  if (rec.bad) lines.push('', `${plural(rec.bad, 'line')} of the file couldn't be read.`);
+  return lines.join('\n');
+}
+
+async function runStats(argv) {
+  let values, positionals;
+  try {
+    ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { format: { type: 'string', default: 'text' }, help: { type: 'boolean', short: 'h', default: false } } }));
+    if (values.help) { console.log(HELP); return 0; }
+    if (positionals.length !== 1) throw new UsageError('Give one recording, made with "mcp-master-tester record".');
+    if (!['text', 'json'].includes(values.format)) throw new UsageError(`--format must be text or json (got "${values.format}")`);
+    if (!existsSync(positionals[0])) throw new UsageError(`No file at ${positionals[0]}`);
+  } catch (err) {
+    if (!(err instanceof UsageError) && !(err instanceof TypeError)) throw err;
+    console.error(`mcp-master-tester stats: ${err.message}\nRun "mcp-master-tester stats --help" for usage.`);
+    return 2;
+  }
+  const file = positionals[0];
+  const rec = readRecording(readFileSync(file, 'utf8'));
+  if (!rec.messages) {
+    console.error(`mcp-master-tester stats: ${file} has no JSON-RPC messages. Make a recording with "mcp-master-tester record".`);
+    return 2;
+  }
+  const s = summarize(rec.stats, rec.tools);
+  if (values.format === 'json') {
+    console.log(JSON.stringify({ file, server: rec.server, protocolVersion: rec.protocolVersion, recordedWith: rec.meta?.version ?? null,
+      command: rec.meta?.command ?? null, exitCode: rec.end?.code ?? null, messages: rec.messages, rawLines: rec.raw, unreadableLines: rec.bad, ...s }, null, 2));
+  } else {
+    console.log(statsText(file, rec, s));
+  }
+  return 0;
+}
+
 // ---------- dispatch ----------
 
-const COMMANDS = { lint: runLint, smoke: runSmokeCommand, snapshot: runSnapshot, diff: runDiff, eval: runEval, registry: runRegistry, spec: runSpec };
+const COMMANDS = { lint: runLint, smoke: runSmokeCommand, snapshot: runSnapshot, diff: runDiff, eval: runEval, registry: runRegistry, spec: runSpec, record: runRecord, stats: runStats };
 const [sub, ...rest] = process.argv.slice(2);
 if (Object.hasOwn(COMMANDS, sub)) {
   // Exit explicitly (a remote transport can keep the event loop alive), but only after stdout has

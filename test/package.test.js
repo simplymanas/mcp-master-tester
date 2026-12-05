@@ -57,7 +57,7 @@ test('the published package stays within its size budget', () => {
 });
 
 test('only the app is published: no tests, docs images or local files', () => {
-  const allowed = /^(LICENSE|README\.md|package\.json|cli\.js|server\.js|public\/[\w.-]+\.(js|css|html))$/;
+  const allowed = /^(LICENSE|README\.md|package\.json|cli\.js|server\.js|record\.js|public\/[\w.-]+\.(js|css|html))$/;
   const unexpected = packed.files.map((f) => f.path).filter((p) => !allowed.test(p));
   assert.deepEqual(unexpected, []);
 });
