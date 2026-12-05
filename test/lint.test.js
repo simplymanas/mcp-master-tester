@@ -97,6 +97,11 @@ test('lintMarkdown: a table for an issue or PR, safe from what the server sends'
   assert.match(lintMarkdown([], {}), /^### Lint report: MCP server\n\n0 errors, 0 warnings, 0 info\n\nNo findings\./);
 });
 
+test('lintMarkdown: a backslash from the server can\'t turn an escaped pipe back into a column break', () => {
+  const md = lintMarkdown([{ sev: 'warn', target: 'a\\|b', msg: 'ends with \\' }], { tools: 1 });
+  assert.ok(md.includes('| warn | `a\\\\\\|b` | ends with \\\\ |'), md);
+});
+
 test('outputSchemaProblems: one line per problem, named by the field it is about', () => {
   assert.deepEqual(
     outputSchemaProblems("Structured content does not match the tool's output schema: data/celsius must be number, data must have required property 'city'"),
@@ -153,6 +158,10 @@ test('"when not to use" guidance: info alone, warn when a look-alike exists', ()
 });
 
 test('string params that list fixed values should be enums', () => {
+  // A description written to make the list pattern backtrack must not hang lint (CodeQL js/redos).
+  const started = performance.now();
+  assert.equal(fixedValues({ type: 'string', description: 'one of "a"' + ' ,'.repeat(5000) + '!' }), null);
+  assert.ok(performance.now() - started < 500, 'fixedValues took too long on a crafted description');
   assert.deepEqual(fixedValues({ type: 'string', description: 'Sort order: asc|desc' }), ['asc', 'desc']);
   assert.deepEqual(fixedValues({ type: 'string', description: 'One of "open", "closed" or "all".' }), ['open', 'closed', 'all']);
   assert.equal(fixedValues({ type: 'string', description: 'Search text, e.g. "cats" or "dogs"' }), null);

@@ -465,7 +465,7 @@ function multilineStr(str, json, offset) {
 
 function highlight(value) {
   const json = esc(JSON.stringify(value, null, 2));
-  return json.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false)\b|\bnull\b|-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi, (m, str, colon, bool, offset) => {
+  return json.replace(/(&quot;(?:\\.|[^&\\]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false)\b|\bnull\b|-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi, (m, str, colon, bool, offset) => {
     if (str) return colon ? `<span class="j-key">${str}</span>${colon}` : `<span class="j-str">${multilineStr(str, json, offset)}</span>`;
     if (bool) return `<span class="j-bool">${m}</span>`;
     if (m === 'null') return `<span class="j-null">${m}</span>`;
