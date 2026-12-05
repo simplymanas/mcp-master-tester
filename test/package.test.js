@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -77,4 +77,14 @@ test('the Docker image copies every file the npm package publishes', () => {
     .filter((l) => /^COPY\s/.test(l) && !/package(-lock)?\.json/.test(l))
     .flatMap((l) => l.replace(/^COPY\s+/, '').split(/\s+/).slice(0, -1));
   assert.deepEqual(pkg.files.filter((f) => !copied.includes(f)), [], 'add it to a COPY line in the Dockerfile');
+});
+
+test('the website uses no inline style attributes, which its Content-Security-Policy would drop', () => {
+  const docs = path.join(root, 'docs');
+  const pages = readdirSync(docs).filter((f) => f.endsWith('.html')).map((f) => path.join(docs, f));
+  for (const page of [...pages, path.join(root, 'public/index.html')]) {
+    const html = readFileSync(page, 'utf8');
+    if (!/style-src 'self'/.test(html)) continue;
+    assert.deepEqual(html.match(/\sstyle="[^"]*"/g) ?? [], [], `${path.relative(root, page)}: move these into a stylesheet`);
+  }
 });

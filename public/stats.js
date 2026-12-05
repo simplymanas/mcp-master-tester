@@ -38,17 +38,19 @@ function slot(map, key, fresh) {
 export function recordEvent(stats, e) {
   if (e?.type !== 'rpc' || !e.msg || typeof e.msg !== 'object') return;
   const m = e.msg;
-  const ts = Number.isFinite(e.ts) ? e.ts : Date.now();
+  // A recording is a file anyone could have written: every field is checked before use.
+  const ts = Number.isFinite(e.ts) && Math.abs(e.ts) < 1e15 ? e.ts : stats.lastAt;
   stats.lastAt = Math.max(stats.lastAt, ts);
+  const method = typeof m.method === 'string' ? m.method : null;
   if (e.dir === 'out') {
-    if (m.method && m.id !== undefined) {
-      stats.pending.set(m.id, { method: m.method, name: m.method === 'tools/call' ? String(m.params?.name ?? '') : null, ts });
-      slot(stats.methods, m.method, () => ({ requests: 0, errors: 0 })).requests++;
+    if (method && m.id !== undefined) {
+      stats.pending.set(m.id, { method, name: method === 'tools/call' ? String(m.params?.name ?? '') : null, ts });
+      slot(stats.methods, method, () => ({ requests: 0, errors: 0 })).requests++;
     }
     return;
   }
   // From the server: a request to the client, a notification, or the answer to one of ours.
-  if (m.method) {
+  if (m.method !== undefined) {
     if (m.id !== undefined) stats.serverRequests++;
     else stats.notifications++;
     return;
@@ -100,7 +102,7 @@ export function summarize(stats, tools = []) {
   const resultTokens = sum(byTool.map((t) => t.tokens));
   const requests = sum([...stats.methods.values()].map((v) => v.requests));
   return {
-    durationMs: stats.lastAt - stats.startedAt,
+    durationMs: Math.max(0, stats.lastAt - stats.startedAt),
     requests,
     errors: sum([...stats.methods.values()].map((v) => v.errors)),
     toolCalls: sum(byTool.map((t) => t.calls)),
@@ -125,26 +127,31 @@ export function summarize(stats, tools = []) {
  */
 export function readRecording(text) {
   const lines = String(text).split('\n').filter((l) => l.trim());
-  let meta = null, end = null, bad = 0, raw = 0;
+  let meta = null, end = null, bad = 0, raw = 0, sessions = 0;
   const entries = [];
   for (const line of lines) {
     let e;
     try { e = JSON.parse(line); } catch { bad++; continue; }
     if (!e || typeof e !== 'object') { bad++; continue; }
-    if (e.type === 'meta' && !meta) meta = e;
+    // record appends, so a file given with --out can hold several sessions, each starting with meta.
+    if (e.type === 'meta') { sessions++; if (!meta) meta = e; else entries.push({ type: 'session' }); }
     else if (e.type === 'end') end = e;
     else if (e.type === 'raw') raw++;
     else if (e.type === 'rpc' && e.msg && typeof e.msg === 'object') entries.push(e);
   }
-  const startedAt = meta?.startedAt ?? entries[0]?.ts ?? Date.now();
+  const finite = (n) => (Number.isFinite(n) && Math.abs(n) < 1e15 ? n : null);
+  const startedAt = finite(meta?.startedAt) ?? finite(entries.find((e) => e.ts !== undefined)?.ts) ?? Date.now();
   const stats = newStats(startedAt);
+  const isTool = (t) => t && typeof t === 'object' && !Array.isArray(t) && typeof t.name === 'string';
   // Which of our requests each answer belongs to, to find the tool list and the server's details.
   const asked = new Map();
   let tools = [], listing = [], server = null, protocolVersion = null;
   for (const e of entries) {
+    // A new session reuses request ids from 1: forget what the last one left unanswered.
+    if (e.type === 'session') { stats.pending.clear(); asked.clear(); continue; }
     recordEvent(stats, e);
     const m = e.msg;
-    if (e.dir === 'out' && m.method && m.id !== undefined) { asked.set(m.id, m); continue; }
+    if (e.dir === 'out' && typeof m.method === 'string' && m.id !== undefined) { asked.set(m.id, m); continue; }
     if (e.dir !== 'in' || m.method || !asked.has(m.id) || !m.result) continue;
     const req = asked.get(m.id);
     asked.delete(m.id);
@@ -156,17 +163,21 @@ export function readRecording(text) {
       protocolVersion = req.params?._meta?.['io.modelcontextprotocol/protocolVersion'] ?? protocolVersion;
     } else if (req.method === 'tools/list' && Array.isArray(m.result.tools)) {
       // A listing without a cursor starts over; one with a cursor continues it.
-      listing = req.params?.cursor ? [...listing, ...m.result.tools] : [...m.result.tools];
+      const page = m.result.tools.filter(isTool);
+      listing = req.params?.cursor ? [...listing, ...page] : page;
       tools = listing;
     }
   }
   // On 2026-07-28 there is no initialize: the version each request carries is the one in use.
   if (!protocolVersion) protocolVersion = entries.find((e) => e.dir === 'out' && e.msg.params?._meta?.['io.modelcontextprotocol/protocolVersion'])?.msg.params._meta['io.modelcontextprotocol/protocolVersion'] ?? null;
-  if (end?.ts) stats.lastAt = Math.max(stats.lastAt, end.ts);
+  if (finite(end?.ts)) stats.lastAt = Math.max(stats.lastAt, end.ts);
+  const command = Array.isArray(meta?.command) ? meta.command.map((c) => String(c)) : null;
   return {
-    meta, end, stats, tools,
+    meta: meta && { version: typeof meta.version === 'string' ? meta.version : null, transport: typeof meta.transport === 'string' ? meta.transport : null, command, startedAt: finite(meta.startedAt) },
+    end: end && { code: Number.isInteger(end.code) ? end.code : null, ts: finite(end.ts) },
+    stats, tools, sessions: Math.max(1, sessions),
     server: server && typeof server === 'object' ? { name: String(server.name ?? ''), version: String(server.version ?? '') } : null,
     protocolVersion: typeof protocolVersion === 'string' ? protocolVersion : null,
-    messages: entries.length, raw, bad,
+    messages: entries.filter((e) => e.type === 'rpc').length, raw, bad,
   };
 }

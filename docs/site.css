@@ -73,7 +73,7 @@ section.band > .wrap > p.intro { color: var(--muted); max-width: 65ch; font-size
 /* Three uses */
 .trio { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 1.6em; }
 @media (max-width: 1000px) { .trio { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* Seven jobs: a row of four, then three */
+/* Eight jobs: two rows of four */
 .trio.jobs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1000px) { .trio.jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 860px) { .trio.jobs { grid-template-columns: minmax(0, 1fr); } }
@@ -177,3 +177,6 @@ table.data.wide td:first-child { min-width: 11.5em; }
 table.data.wide td.num .pkg { overflow-wrap: normal; }
 table.data.wide td.num .pkg.wrap { white-space: normal; min-width: 8.5em; }
 @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .article { padding-top: 32px; } }
+
+/* Keep a version or other short phrase on one line */
+.nowrap { white-space: nowrap; }

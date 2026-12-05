@@ -12,6 +12,7 @@ import { SECRET_RE } from './public/forms.js';
 
 export const DEFAULT_RECORDINGS_DIR = path.join(homedir(), '.mcp-master-tester', 'recordings');
 const MAX_RAW_CHARS = 500;   // a line that isn't JSON is kept this long, to show what broke a session
+export const MAX_LINE_CHARS = 64 * 1024 * 1024; // a line longer than this isn't kept whole (it still passes through)
 
 // A file name that sorts by time and says which server it was: 2026-12-05-140212-node-index.jsonl
 export function recordingName(command, now = new Date()) {
@@ -35,11 +36,26 @@ export function maskCommand(command) {
   });
 }
 
-// Newline-delimited JSON arrives in chunks that can split a line, or hold several.
-export function lineSplitter(onLine) {
+// Newline-delimited JSON arrives in chunks that can split a line, or hold several. A line that never
+// ends is cut at maxChars, so a stream with no newlines can't make the recorder hold it all in memory;
+// onLine then gets the start of it, and what follows up to the next newline is dropped.
+export function lineSplitter(onLine, maxChars = MAX_LINE_CHARS) {
   let rest = '';
+  let skipping = false;
   return (chunk) => {
     rest += chunk.toString('utf8');
+    if (skipping) {
+      const nl = rest.indexOf('\n');
+      if (nl === -1) { rest = ''; return; }
+      rest = rest.slice(nl + 1);
+      skipping = false;
+    }
+    if (rest.length > maxChars && rest.indexOf('\n') === -1) {
+      onLine(rest.slice(0, maxChars));
+      rest = '';
+      skipping = true;
+      return;
+    }
     let nl;
     while ((nl = rest.indexOf('\n')) !== -1) {
       const line = rest.slice(0, nl).replace(/\r$/, '');

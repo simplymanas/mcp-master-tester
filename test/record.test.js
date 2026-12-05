@@ -38,6 +38,13 @@ test('lineSplitter joins lines split across chunks; entryFor keeps text that isn
   assert.equal(raw.text.length, 500);
 });
 
+test('lineSplitter cuts a line that never ends, and starts again at the next newline', () => {
+  const lines = [];
+  const feed = lineSplitter((l) => lines.push(l), 10);
+  feed(Buffer.from('0123456789ABCDEF')); feed(Buffer.from('GHIJ')); feed(Buffer.from('KL\n{"ok":1}\n'));
+  assert.deepEqual(lines, ['0123456789', '{"ok":1}']);
+});
+
 test('record: the client gets what the server sends, and stats reads the session back', async (t) => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'mcpt-rec-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));

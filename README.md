@@ -565,7 +565,7 @@ Lint sees the tool definitions; a real session shows what a model does with them
 }
 ```
 
-Use the client as usual. Each session goes to a new file in `~/.mcp-master-tester/recordings/` (or `--out <file>`), and the path is printed on stderr. Then:
+Use the client as usual. Each session goes to a new file in `~/.mcp-master-tester/recordings/`, and the path is printed on stderr. With `--out <file>`, every session is added to that one file, and `stats` adds them up and says how many there were. Then:
 
 ```bash
 npx mcp-master-tester stats ~/.mcp-master-tester/recordings/2026-12-05-140212-node-index.jsonl
@@ -590,6 +590,7 @@ Not called (27 of 41), ~12,300 tokens of definitions on every request:
 - **Tool results fill the context too.** Lint never sees them; here each tool's average and largest result shows which tools need a smaller answer, a limit or a fields parameter.
 - **Tools never called** still cost their definitions on every request. They are the first to leave out of a client's allowlist.
 - **Lines that aren't JSON-RPC** are counted: a server that prints anything else to stdout can break its client.
+- **A recording is treated as untrusted** when read, by `stats` and the web UI alike, so a file someone sends you can't break either. Values of the wrong type are left out.
 - `--format json` gives the same numbers for a script. In the web UI, the **Stats** tab opens the same file with **Open a recording**, and shows the live session's numbers the same way.
 
 The file holds what the client and server exchanged, real data included. It is created readable by you only, values of arguments named like keys or tokens are masked in its first line, and nothing is ever sent anywhere: delete the file when you're done. `record` works with stdio servers; for a remote server, connect the web UI to it and use the Stats tab.

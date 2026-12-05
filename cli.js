@@ -281,6 +281,11 @@ async function runCommand(name, argv, spec, work) {
     }
     if (err instanceof FatalError) { console.error(`mcp-master-tester ${name}: ${err.message}`); return 2; }
     const cause = err.cause?.code ?? err.cause?.message; // e.g. "fetch failed" → ECONNREFUSED
+    const pinned = opts?.config?.protocol && opts.config.protocol !== 'auto' ? opts.config.protocol : null;
+    if (pinned && /version negotiation|protocol version/i.test(err.message)) {
+      console.error(`mcp-master-tester ${name}: the server doesn't support protocol version ${pinned}, which --protocol asks for. Leave --protocol out to connect with the newest version both sides support. (${err.message})`);
+      return 2;
+    }
     console.error(`mcp-master-tester ${name}: could not list the server's tools: ${err.message}${cause ? ` (${cause})` : ''}`);
     if (err.stderr) console.error(`\nServer stderr (last lines):\n${err.stderr.split('\n').slice(-20).join('\n')}`);
     return 2;
@@ -1130,7 +1135,7 @@ function statsText(file, rec, s) {
   const server = rec.server ? `${rec.server.name}${rec.server.version ? ` ${rec.server.version}` : ''}` : (rec.meta?.command ?? []).join(' ') || 'unknown server';
   const lines = [
     `mcp-master-tester stats · ${file}`,
-    `${server}${rec.protocolVersion ? ` · protocol ${rec.protocolVersion}` : ''} · ${lasted(s.durationMs)} · ${plural(s.requests, 'request')}`,
+    `${server}${rec.protocolVersion ? ` · protocol ${rec.protocolVersion}` : ''} · ${rec.sessions > 1 ? `${rec.sessions} sessions over ` : ''}${lasted(s.durationMs)} · ${plural(s.requests, 'request')}`,
     '',
     `Tool calls:       ${num(s.toolCalls)}, ${num(s.toolErrors)} failed${s.waiting ? `, ${num(s.waiting)} unanswered` : ''}`,
     `Tool definitions: ~${num(s.definitionTokens)} tokens (${pctOf(s.windowShare.definitions)} of a ${win} window), on every model request`,
@@ -1176,7 +1181,7 @@ async function runStats(argv) {
   const s = summarize(rec.stats, rec.tools);
   if (values.format === 'json') {
     console.log(JSON.stringify({ file, server: rec.server, protocolVersion: rec.protocolVersion, recordedWith: rec.meta?.version ?? null,
-      command: rec.meta?.command ?? null, exitCode: rec.end?.code ?? null, messages: rec.messages, rawLines: rec.raw, unreadableLines: rec.bad, ...s }, null, 2));
+      command: rec.meta?.command ?? null, exitCode: rec.end?.code ?? null, sessions: rec.sessions, messages: rec.messages, rawLines: rec.raw, unreadableLines: rec.bad, ...s }, null, 2));
   } else {
     console.log(statsText(file, rec, s));
   }

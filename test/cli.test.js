@@ -519,6 +519,7 @@ test('--protocol: auto connects to a 2026-07-28 server without initialize, and t
 test('--protocol: a version the server lacks fails with exit 2, and an unknown version is a usage error', async () => {
   const pinned = await run('lint', '--protocol', '2026-07-28', '--', 'node', smokeFixture);
   assert.equal(pinned.code, 2);
+  assert.match(pinned.stderr, /the server doesn't support protocol version 2026-07-28, which --protocol asks for\./);
   assert.match(pinned.stderr, /did not offer pinned protocol version 2026-07-28/);
   const old = await run('lint', '--protocol', '2025-11-25', '--', 'node', modernFixture, 'strict');
   assert.equal(old.code, 2);

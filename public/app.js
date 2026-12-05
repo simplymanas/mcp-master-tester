@@ -757,7 +757,7 @@ function statsBody() {
     <div class="badges">${open}</div>
     <p class="hint">What this session's traffic says about how the tools were used, smoke-test calls included. Tokens are estimated as characters ÷ 4, as lint does. Nothing leaves this machine.</p>`
     : `<h1 class="d-title">Recording: ${esc(state.recording.name)}</h1>
-    <div class="badges">${r.server ? `<span class="badge ok">${esc(r.server.name)}${r.server.version ? ` v${esc(r.server.version)}` : ''}</span>` : ''}${r.protocolVersion ? `<span class="badge info">protocol ${esc(r.protocolVersion)}</span>` : ''}${r.meta?.startedAt ? `<span class="badge">${esc(new Date(r.meta.startedAt).toLocaleString())}</span>` : ''}
+    <div class="badges">${r.server ? `<span class="badge ok">${esc(r.server.name)}${r.server.version ? ` v${esc(r.server.version)}` : ''}</span>` : ''}${r.protocolVersion ? `<span class="badge info">protocol ${esc(r.protocolVersion)}</span>` : ''}${r.meta?.startedAt ? `<span class="badge">${esc(new Date(r.meta.startedAt).toLocaleString())}</span>` : ''}${r.sessions > 1 ? `<span class="badge">${num(r.sessions)} sessions</span>` : ''}
       ${open}<button class="btn tiny" data-act="closerec">Back to this session</button></div>
     <p class="hint">A session saved by <code>mcp-master-tester record</code>${r.meta?.command ? `, running <code>${esc(r.meta.command.join(' '))}</code>` : ''}. Read in this browser only. Tokens are estimated as characters ÷ 4, as lint does.</p>
     ${r.raw ? `<p class="hint warn-text">${num(r.raw)} line${r.raw === 1 ? '' : 's'} on stdin or stdout ${r.raw === 1 ? "wasn't" : "weren't"} JSON-RPC. A server that prints anything else to stdout can break its client.</p>` : ''}`;
