@@ -6,6 +6,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Only the lockfile and dev versions move. Widening is fine, but a published range (the optional
+    # peers in particular) is never narrowed: ^1.13.0 already allows 1.16.0, so users keep their choice.
+    versioning-strategy: increase-if-necessary
     groups:
       npm:
         patterns: ['*']
@@ -23,6 +26,11 @@ updates:
     directories: [/, /scorecard]
     schedule:
       interval: weekly
+    # Patch and minor updates only for Node: a new major (and odd-numbered ones are never LTS) is moved
+    # to by hand, since for the scorecard it changes what every server runs under.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     groups:
       docker:
         patterns: ['*']
