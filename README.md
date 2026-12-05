@@ -96,16 +96,16 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.13.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.14.0 | MCP Inspector 2.18.0 |
 |---|---|---|
 | Runtime dependencies | 2 | 22 |
-| Packages installed | 96 | 121 |
-| Size on disk after install | 27 MB | 100 MB |
-| The package itself, unpacked | 286 kB | 6.6 MB |
+| Packages installed | 79 | 121 |
+| Size on disk after install | 22 MB | 102 MB |
+| The package itself, unpacked | 327 kB | 7.1 MB |
 
-Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-03, MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
+Both measured on 2026-12-05 on macOS, each with `npm install --ignore-scripts <package>` in an empty folder. The two tools differ in scope: the Inspector's weight also buys a terminal UI, OAuth with tokens kept in the OS keychain, and MCP Apps support. This compares install weight only.
 
-- **Two dependencies:** the official MCP SDK and Express. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 27 MB is the SDK's own dependency tree; this project's code is an 88 kB download.
+- **Two dependencies:** the official MCP client SDK and Express. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Most of the 22 MB is the SDK and zod, which the SDK depends on; this project's code is a 101 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
