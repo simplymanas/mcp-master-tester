@@ -4,6 +4,10 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **A Dockerfile for the command-line checks**, for CI systems other than GitHub Actions and machines without Node. Build it from the repository with `docker build -t mcp-master-tester .`; the README's "Run in Docker" section shows linting a remote server and a local one. The web UI stays on `127.0.0.1` and isn't served from the image. CI builds the image and lints a fixture server inside it. The image isn't published to a registry yet. Contributed by Mohamed Salah (#72), the project's first outside contribution.
+
 ## [1.13.1] - 2026-12-03
 
 ### Security

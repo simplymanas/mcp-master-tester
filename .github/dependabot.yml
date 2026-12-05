@@ -1,4 +1,4 @@
-# Keeps the lockfile and the CI actions current. One grouped pull request a week per ecosystem,
+# Keeps the lockfile, the CI actions and the Docker base images current. One grouped pull request a week per ecosystem,
 # so updates don't flood the repo. Security fixes still open their own pull request right away.
 version: 2
 updates:
@@ -17,4 +17,12 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories: [/, /scorecard]
+    schedule:
+      interval: weekly
+    groups:
+      docker:
         patterns: ['*']
