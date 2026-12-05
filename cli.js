@@ -7,6 +7,7 @@
 //   mcp-master-tester diff [...]      compare the tool list with the lockfile, flag breaking changes
 //   mcp-master-tester eval [...]      check that a model picks the right tool for each test request
 //   mcp-master-tester registry [...]  check a server.json and the command it gives clients
+//   mcp-master-tester spec [...]      check the server against the rules of MCP protocol version 2026-07-28
 // lint, smoke, diff, eval and registry exit non-zero on findings, for CI.
 // Author: @simplymanas
 
@@ -16,6 +17,7 @@ import { parseArgs } from 'node:util';
 import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { versionNegotiation, protocolOptions, PROTOCOL_HELP } from './public/protocol.js';
+import { checkSpec, requestMeta, PROBES, SPEC_VERSION } from './public/spec.js';
 import { lintTools, toolListSize, sizeLines } from './public/lint.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
@@ -37,6 +39,8 @@ Usage:
   mcp-master-tester eval     [options] <server>   Check that a model picks the right tool for each request
   mcp-master-tester registry [options] [file]     Check a server.json (default ./server.json) for the
                                                   MCP Registry, and the command it gives clients
+  mcp-master-tester spec     [options] <server>   Check the server against the rules of MCP protocol
+                                                  version 2026-07-28 (calls no tools)
 
 <server> is one of:
   -- <command> [args...]   A stdio server, for example: -- node dist/index.js
@@ -105,6 +109,11 @@ eval options (calls the model's API with your key; nothing is called on the serv
   OpenAI models need OPENAI_API_KEY and the openai package (OPENAI_BASE_URL for a compatible API):
     npx -p mcp-master-tester -p openai mcp-master-tester eval --model openai:<model> -- node dist/index.js
 
+spec options (sends no tools/call; a few requests are wrong on purpose, to see that the server rejects them):
+  --fail-on <level>     Exit 1 on: error (default, a MUST the server breaks), warn (a SHOULD), info,
+                        or never
+  --show-info           Also list info findings in text output
+
 registry options (no server needed; reads server.json, or the published entry with --name):
   --name <name>         Check the entry published in the official MCP Registry, such as
                         io.github.you/your-server, instead of a local file
@@ -130,6 +139,7 @@ Examples:
   npx -p mcp-master-tester -p @anthropic-ai/sdk mcp-master-tester eval -- node dist/index.js
   npx mcp-master-tester registry server.json --start
   npx mcp-master-tester registry --name io.github.you/your-server
+  npx mcp-master-tester spec --url http://localhost:3000/mcp
 `;
 
 class UsageError extends Error {}
@@ -900,9 +910,178 @@ async function runRegistry(argv) {
   return failed ? 1 : 0;
 }
 
+// ---------- spec ----------
+
+// Connects, records every JSON-RPC frame, makes the requests the checks need, and returns what
+// checkSpec reads. Ordinary requests go through the SDK. The probes are wrong on purpose, so the SDK
+// would never send them: over HTTP they are POSTed by hand; on stdio they go to a second copy of the
+// server with no SDK in between, the version probe first, the way a client with a version the server
+// lacks would open. (2026-07-28 has no sessions, so a fresh process must answer like the first.)
+async function recordSpecRun(config, timeout) {
+  const stderrTail = [];
+  const exchanges = [];
+  const notifications = [];
+  const pending = new Map(); // id → the request, until its response arrives
+  const client = new Client({ name: 'mcp-master-tester', version: VERSION }, {
+    capabilities: {}, ...protocolOptions(config.protocol, timeout), defaultCacheTtlMs: 0,
+  });
+  let transport;
+  try {
+    transport = buildTransport(config, stderrTail);
+    const send = transport.send.bind(transport);
+    transport.send = (msg, opts) => {
+      if (msg.id !== undefined && msg.method && !pending.has(msg.id)) pending.set(msg.id, { method: msg.method, params: msg.params });
+      return send(msg, opts);
+    };
+    let handler;
+    Object.defineProperty(transport, 'onmessage', {
+      configurable: true,
+      get: () => handler,
+      set: (fn) => {
+        handler = fn && ((msg, extra) => {
+          if (msg.id !== undefined && ('result' in msg || 'error' in msg)) {
+            const request = pending.get(msg.id);
+            pending.delete(msg.id);
+            if (request) exchanges.push({ ...request, response: 'error' in msg ? { error: msg.error } : { result: msg.result } });
+          } else if (msg.method && msg.id === undefined) {
+            notifications.push(msg);
+          }
+          fn(msg, extra);
+        });
+      },
+    });
+    await withTimeout(client.connect(transport), timeout, 'Connecting');
+  } catch (err) {
+    await client.close().catch(() => {});
+    throw Object.assign(err, { stderr: stderrTail.join('').trim() });
+  }
+
+  const era = client.getProtocolEra();
+  const server = { ...client.getServerVersion(), protocolVersion: client.getNegotiatedProtocolVersion() ?? null };
+  const capabilities = client.getServerCapabilities() ?? {};
+  const quietly = (promise) => withTimeout(promise, timeout, 'request').catch(() => {});
+  let probes = 0;
+
+  // stdio: a second copy of the server, spoken to directly. Each probe waits for the answer with its id.
+  const rawStdio = async (probesToSend) => {
+    const raw = buildTransport(config, []);
+    const waiting = new Map();
+    raw.onmessage = (msg) => {
+      if (msg.id !== undefined && ('result' in msg || 'error' in msg)) waiting.get(msg.id)?.(msg);
+      else if (msg.method && msg.id === undefined) notifications.push(msg);
+    };
+    raw.onerror = () => {};
+    try {
+      await raw.start();
+      for (const [name, method, params] of probesToSend) {
+        const id = `mmt-spec-${++probes}`;
+        const answered = new Promise((resolve) => waiting.set(id, resolve));
+        await raw.send({ jsonrpc: '2.0', id, method, params });
+        const reply = await withTimeout(answered, timeout, method).catch(() => null);
+        exchanges.push({ method, params, probe: name, response: reply ? ('error' in reply ? { error: reply.error } : { result: reply.result }) : undefined });
+      }
+    } finally {
+      await raw.close().catch(() => {});
+    }
+  };
+
+  // Over HTTP, POST it by hand, to see the status code and headers too.
+  const postRaw = async (name, method, params, { version = SPEC_VERSION, mcpMethod = method, mcpName } = {}) => {
+    const id = `mmt-spec-${++probes}`;
+    const headers = {
+      ...config.headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+      'MCP-Protocol-Version': version, 'Mcp-Method': mcpMethod, ...(mcpName && { 'Mcp-Name': mcpName }),
+    };
+    const exchange = { method, params, probe: name, response: undefined };
+    try {
+      const res = await fetch(config.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }), signal: AbortSignal.timeout(timeout) });
+      exchange.http = { status: res.status, headers: Object.fromEntries([...res.headers].map(([k, v]) => [k.toLowerCase(), v])) };
+      const text = await res.text();
+      const bodies = (res.headers.get('content-type') ?? '').includes('text/event-stream')
+        ? text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim())
+        : [text];
+      for (const body of bodies) {
+        let msg;
+        try { msg = JSON.parse(body); } catch { continue; }
+        if (msg?.id === id) { exchange.response = 'error' in msg ? { error: msg.error } : { result: msg.result }; break; }
+      }
+    } catch { /* no answer: the checks report it */ }
+    exchanges.push(exchange);
+  };
+
+  try {
+    if (era === 'modern') {
+      // What any client would ask, through the SDK.
+      await quietly(client.discover());
+      if (capabilities.tools) {
+        await quietly(client.listTools(undefined, { cacheMode: 'bypass' }));
+        await quietly(client.listTools(undefined, { cacheMode: 'bypass' }));
+      }
+      if (capabilities.prompts) await quietly(client.listPrompts(undefined, { cacheMode: 'bypass' }));
+      if (capabilities.resources) {
+        await quietly(client.listResources(undefined, { cacheMode: 'bypass' }));
+        await quietly(client.listResourceTemplates(undefined, { cacheMode: 'bypass' }));
+      }
+      // The probes: wrong on purpose, and none can change anything on the server.
+      const meta = (version) => ({ _meta: requestMeta(version, { name: 'mcp-master-tester', version: VERSION }) });
+      const missing = { uri: PROBES.missingResource.uri, ...meta() };
+      if (config.transport === 'stdio') {
+        await rawStdio([
+          ['version', PROBES.version.method, meta(PROBES.version.version)],
+          ['unknownMethod', PROBES.unknownMethod.method, meta()],
+          ...(capabilities.resources ? [['missingResource', PROBES.missingResource.method, missing]] : []),
+        ]);
+      } else {
+        await postRaw('version', PROBES.version.method, meta(PROBES.version.version), { version: PROBES.version.version });
+        await postRaw('unknownMethod', PROBES.unknownMethod.method, meta());
+        await postRaw('headerMismatch', PROBES.headerMismatch.method, meta(), { mcpMethod: PROBES.headerMismatch.header });
+        if (capabilities.resources) await postRaw('missingResource', PROBES.missingResource.method, missing, { mcpName: PROBES.missingResource.uri });
+      }
+    }
+  } finally {
+    await client.close().catch(() => {});
+  }
+  return { era, server, capabilities, exchanges, notifications };
+}
+
+const runSpec = (argv) => runCommand('spec', argv, {
+  failLevels: ['error', 'warn', 'info', 'never'],
+  options: { 'show-info': { type: 'boolean', default: false } },
+}, async ({ values, config, failOn, format, timeout }) => {
+  if (config.protocol !== 'auto' && config.protocol !== SPEC_VERSION) {
+    throw new UsageError(`spec checks protocol version ${SPEC_VERSION}: leave out --protocol, or pass --protocol ${SPEC_VERSION}.`);
+  }
+  const run = await recordSpecRun(config, timeout);
+  const findings = checkSpec({ ...run, transport: config.transport });
+  const counts = { error: 0, warn: 0, info: 0 };
+  for (const f of findings) counts[f.sev]++;
+  const worst = failOn === 'never' ? -1 : SEVERITIES.indexOf(failOn);
+  const failed = findings.some((f) => SEVERITIES.indexOf(f.sev) <= worst);
+  const requests = run.exchanges.length;
+
+  if (format === 'json') {
+    console.log(JSON.stringify({ server: serverJson(run.server), transport: config.transport, spec: SPEC_VERSION, requests, counts, failOn, passed: !failed, findings }, null, 2));
+  } else if (format === 'github') {
+    const kind = { error: 'error', warn: 'warning', info: 'notice' };
+    for (const f of findings) console.log(ghAnnotation(kind[f.sev], `MCP spec: ${f.target}`, f.msg));
+    console.log(`MCP spec: ${lintSummary(counts)} against protocol version ${SPEC_VERSION}. Failing on: ${failOn}.`);
+  } else {
+    const s = run.server;
+    console.log(`${paint('1', 'mcp-master-tester spec')} · ${s.name ?? 'server'}${s.version ? ` v${s.version}` : ''} · ${transportLabel(config)}${s.protocolVersion ? ` · protocol ${s.protocolVersion}` : ''}\n`);
+    const shown = findings.filter((f) => values['show-info'] || f.sev !== 'info');
+    const width = Math.min(40, Math.max(0, ...shown.map((f) => f.target.length)));
+    for (const f of shown) console.log(`  ${LINT_LABEL[f.sev]}  ${f.target.padEnd(width)}  ${f.msg}`);
+    if (shown.length) console.log('');
+    if (run.era === 'modern') console.log(`Checked against ${SPEC_VERSION} with ${plural(requests, 'request')}; no tool was called.`);
+    const hidden = counts.info && !values['show-info'] ? ' (add --show-info to list the info findings)' : '';
+    console.log(`${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${lintSummary(counts)}${hidden}. Failing on: ${failOn}.`);
+  }
+  return failed ? 1 : 0;
+});
+
 // ---------- dispatch ----------
 
-const COMMANDS = { lint: runLint, smoke: runSmokeCommand, snapshot: runSnapshot, diff: runDiff, eval: runEval, registry: runRegistry };
+const COMMANDS = { lint: runLint, smoke: runSmokeCommand, snapshot: runSnapshot, diff: runDiff, eval: runEval, registry: runRegistry, spec: runSpec };
 const [sub, ...rest] = process.argv.slice(2);
 if (Object.hasOwn(COMMANDS, sub)) {
   // Exit explicitly (a remote transport can keep the event loop alive), but only after stdout has

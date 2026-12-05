@@ -62,6 +62,7 @@
         </ul>
       </li>
       <li><a href="#registry">Registry entry check</a></li>
+      <li><a href="#spec">2026-07-28 spec check</a></li>
       <li><a href="#ci">GitHub Actions</a></li>
       <li><a href="#security">Security</a></li>
       <li><a href="#limitations">Limitations</a></li>
@@ -383,6 +384,25 @@ How a client runs it:
       <p>In the GitHub Action, add <code>registry</code> to <code>checks</code>; it needs no <code>command</code> or <code>url</code>. <code>server-json</code> names the file (default <code>server.json</code>), <code>registry-fail-on</code> sets the level, and <code>registry-start: true</code> starts it. PyPI packages need uv on the runner (<code>astral-sh/setup-uv</code>).</p>
     </section>
 
+    <section id="spec">
+      <h2>2026-07-28 spec check</h2>
+      <p>Protocol version 2026-07-28 adds rules a server has to follow: answer <code>server/discover</code>, put <code>resultType</code> on every result and cache hints on the list results, reject a version or method it doesn't support with the right error, and, over HTTP, reject a request whose headers contradict its body. <code>spec</code> checks them, and calls no tools:</p>
+      <pre><code>npx mcp-master-tester spec -- node dist/index.js
+npx mcp-master-tester spec --url http://localhost:3000/mcp</code></pre>
+      <p>It asks what any client would (<code>server/discover</code>, each list the server declares, and <code>tools/list</code> twice), then sends a few requests that are wrong on purpose and can't change anything: a request for protocol version <code>1999-01-01</code>, a method that doesn't exist, a resource that doesn't exist, and over HTTP a request whose <code>Mcp-Method</code> header contradicts its body. On stdio these go to a second copy of the server, so the version probe is the first thing it hears.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Level</th><th>What it finds</th></tr></thead>
+          <tbody>
+            <tr><td><code>error</code></td><td>A MUST the server breaks: it doesn't support 2026-07-28; <code>server/discover</code> is missing or lacks <code>supportedVersions</code> or <code>capabilities</code>; a result without <code>resultType</code>; a cacheable result (<code>server/discover</code>, the lists, <code>resources/read</code>) without <code>ttlMs</code> of 0 or more and a <code>cacheScope</code> of <code>public</code> or <code>private</code>; an unsupported version not rejected with <code>-32022</code> and the supported list (HTTP 400); an unknown method not answered with <code>-32601</code> (HTTP 404); a header that contradicts the body not rejected with HTTP 400 and <code>-32020</code>; log messages nobody asked for.</td></tr>
+            <tr><td><code>warn</code></td><td>A SHOULD: <code>server/discover</code> without <code>serverInfo</code> in <code>_meta</code>; <code>tools/list</code> in another order, or another list, when asked twice; a missing resource answered with the old <code>-32002</code> instead of <code>-32602</code>; an <code>Mcp-Session-Id</code> header, though 2026-07-28 has no sessions.</td></tr>
+            <tr><td><code>info</code></td><td>Deprecated features in use: the <code>logging</code> capability, the HTTP+SSE transport. Hidden in text output unless <code>--show-info</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A server that speaks only 2025 versions gets one error saying so. In the GitHub Action, add <code>spec</code> to <code>checks</code>, and set <code>spec-fail-on</code> for the level. For a full conformance run over HTTP, the MCP project's own <a href="https://github.com/modelcontextprotocol/conformance" target="_blank" rel="noopener">conformance suite</a> tests many more scenarios.</p>
+    </section>
+
     <section id="ci">
       <h2>GitHub Actions</h2>
       <p>Build your server, then run the action against it. It runs lint and the smoke test, shows each finding as an annotation on the workflow run, and adds a summary table to the job page.</p>
@@ -411,7 +431,8 @@ jobs:
             <tr><td><code>command</code></td><td>Command that starts a stdio server. Split on spaces and run without a shell.</td></tr>
             <tr><td><code>url</code>, <code>sse</code>, <code>headers</code></td><td>A remote server instead</td></tr>
             <tr><td><code>env</code>, <code>cwd</code></td><td>Environment and working directory for a stdio server</td></tr>
-            <tr><td><code>checks</code></td><td>Any of <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>eval</code>. Left empty: <code>lint</code> and <code>smoke</code>, plus <code>diff</code> when the lockfile exists, plus <code>eval</code> when the cases file exists and <code>anthropic-api-key</code> is set</td></tr>
+            <tr><td><code>checks</code></td><td>Any of <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>eval</code>, <code>registry</code>, <code>spec</code>. Left empty: <code>lint</code> and <code>smoke</code>, plus <code>diff</code> when the lockfile exists, plus <code>eval</code> when the cases file exists and <code>anthropic-api-key</code> is set. <code>registry</code> and <code>spec</code> run only when listed.</td></tr>
+            <tr><td><code>spec-fail-on</code></td><td>For <code>spec</code>: <code>error</code> (default), <code>warn</code>, <code>info</code> or <code>never</code></td></tr>
             <tr><td><code>lockfile</code>, <code>diff-fail-on</code></td><td>For <code>diff</code>: the lockfile (default <code>mcp-tools.lock.json</code>), and <code>breaking</code> (default), <code>warn</code>, <code>info</code> or <code>never</code></td></tr>
             <tr><td><code>lint-fail-on</code></td><td><code>error</code> (default), <code>warn</code>, <code>info</code> or <code>never</code></td></tr>
             <tr><td><code>max-tokens</code>, <code>max-tool-tokens</code></td><td>A <a href="#lint-budget">token budget</a> for the whole tool list, and for any one tool</td></tr>
