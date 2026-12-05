@@ -4,6 +4,8 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-05
+
 ### Added
 
 - **MCP protocol version 2026-07-28.** The stateless revision drops the `initialize` handshake and the session, and servers describe themselves through `server/discover`. Every command and the web UI now ask the server with `server/discover` first, connect without a handshake when it supports 2026-07-28, and fall back to `initialize` for older servers. The version they settled on is shown in the connection panel, at the top of each command's output, and as `server.protocolVersion` in JSON output. On 2026-07-28 connections, a server that asks for input with `input_required` gets the elicitation form as before, the log level travels with each request, list changes arrive on a `subscriptions/listen` stream, and Ping asks `server/discover` instead. See "Protocol versions" in the README.
@@ -309,7 +311,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...v1.14.0
 [1.13.2]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.12.0...v1.13.0
