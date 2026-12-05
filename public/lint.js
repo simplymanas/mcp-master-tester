@@ -155,7 +155,7 @@ export function lintTools(tools, runtime = {}, budget = {}) {
 // The lint report as Markdown, for pasting into an issue or a pull request. Server names, tool names
 // and messages come from the server, so table cells lose their pipes, newlines and backticks.
 export function lintMarkdown(findings, { serverInfo, tools, size } = {}) {
-  const cell = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').replace(/`/g, "'");
+  const cell = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/`/g, "'");
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const n = (sev) => findings.filter((f) => f.sev === sev).length;
   const name = serverInfo?.name ? `${cell(serverInfo.name)}${serverInfo.version ? ` v${cell(serverInfo.version)}` : ''}` : 'MCP server';
@@ -443,7 +443,7 @@ export function fixedValues(p) {
   const d = p.description ?? '';
   const piped = d.match(/(?:^|[\s(:])([a-z0-9_-]{1,24}(?:\s*\|\s*[a-z0-9_-]{1,24}){1,9})(?=$|[\s).,;])/i);
   if (piped) return piped[1].split('|').map((v) => v.trim());
-  const listed = d.match(/\b(?:one of|either|must be|should be|can be|valid values?(?: are)?|allowed values?(?: are)?|possible values?(?: are)?|options?(?: are)?|accepts?)\s*:?\s*((?:["'`][^"'`\s]{1,24}["'`](?:\s*(?:,|or|and|\/)\s*)*){2,10})/i);
+  const listed = d.match(/\b(?:one of|either|must be|should be|can be|valid values?(?: are)?|allowed values?(?: are)?|possible values?(?: are)?|options?(?: are)?|accepts?)\s*(?::\s*)?((?:["'`][^"'`\s]{1,24}["'`](?:(?:\s*(?:,|or|and|\/))+\s*)?){2,10})/i);
   if (listed) return [...listed[1].matchAll(/["'`]([^"'`\s]{1,24})["'`]/g)].map((m) => m[1]);
   return null;
 }

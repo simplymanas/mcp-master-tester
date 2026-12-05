@@ -8,6 +8,10 @@ on:
   # request opened by a workflow doesn't start other workflows by itself.
   workflow_dispatch:
 
+# Every job only reads the repository. Pull requests from forks get a read-only token anyway.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

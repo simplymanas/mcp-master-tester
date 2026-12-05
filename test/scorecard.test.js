@@ -135,6 +135,7 @@ test('alreadyThisMonth: a late scheduled run finds the month\'s scorecard, publi
   assert.equal(alreadyThisMonth('2027-01-01', { files: ['2026-12-01.json'], branches: ['scorecard/2026-12-02'] }), null, 'last month does not count');
   assert.equal(alreadyThisMonth('2027-01-01', { files: ['2027-01-01.json.bak', 'notes-2027-01-01.json'] }), null);
   assert.equal(alreadyThisMonth('not a date', { files: ['2027-01-01.json'] }), null);
+  assert.equal(alreadyThisMonth('2027-01-01', { files: ['2027-01-1x.json', '2027-01-01-extra.json'], branches: ['scorecard/2027-01-01x'] }), null);
 });
 
 test('serverMetrics: the first survey\'s measures, plus what changed since last time', () => {
