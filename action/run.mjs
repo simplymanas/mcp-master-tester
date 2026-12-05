@@ -109,7 +109,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
 }
 
 const unescape = (s) => s.replace(/%0D/g, '\r').replace(/%0A/g, '\n').replace(/%3A/g, ':').replace(/%2C/g, ',').replace(/%25/g, '%');
-const cell = (s) => s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+const cell = (s) => s.replace(/\r?\n/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 // The CLI's hints name its flags; in the summary, name the action inputs that set them.
 const INPUT_FOR_FLAG = [[/--fail-on skip\b/g, '`smoke-fail-on: skip`'], [/--all\b/g, '`all: true`'], [/--tool\b/g, '`tools`'], [/--skip\b/g, '`skip`'], [/--args\b/g, '`args`']];
 const asInputs = (msg) => INPUT_FOR_FLAG.reduce((s, [re, input]) => s.replace(re, input), msg);

@@ -37,7 +37,7 @@ test('the only peer dependencies are the Anthropic SDK, gpt-tokenizer and openai
   const cli = readFileSync(path.join(root, 'cli.js'), 'utf8');
   for (const name of ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']) {
     assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true, `${name}: without optional, npm 7+ installs peers automatically`);
-    assert.doesNotMatch(cli, new RegExp(`^import .*${name.replace(/[/.]/g, '\\$&')}`, 'm'), `${name}: a static import would break every command for users without it`);
+    assert.doesNotMatch(cli, new RegExp(`^import .*${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`, 'm'), `${name}: a static import would break every command for users without it`);
   }
   const lint = readFileSync(path.join(root, 'public', 'lint.js'), 'utf8');
   assert.doesNotMatch(lint, /gpt-tokenizer/, 'lint.js also runs in the browser, so the tokenizer is passed in, not imported');

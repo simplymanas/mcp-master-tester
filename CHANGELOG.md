@@ -8,6 +8,12 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 - **A Dockerfile for the command-line checks**, for CI systems other than GitHub Actions and machines without Node. Build it from the repository with `docker build -t mcp-master-tester .`; the README's "Run in Docker" section shows linting a remote server and a local one. The web UI stays on `127.0.0.1` and isn't served from the image. CI builds the image and lints a fixture server inside it. The image isn't published to a registry yet. Contributed by Mohamed Salah (#72), the project's first outside contribution.
 
+### Security
+
+- **Lint could hang on a crafted tool description.** The pattern that spots a list of fixed values in a description ("one of "a", "b"") backtracked exponentially on a description like `one of "a" , , , , …`: 22 repetitions took 74 ms, 40 would take hours. A server could stall `lint`, the GitHub Action or the monthly scorecard this way. The pattern now runs in linear time and finds exactly what it found before (checked against 200,000 generated descriptions). Found by CodeQL, now turned on for the repository.
+- The Markdown lint report and the Action's job summary escape backslashes in what a server sends, so a name containing `\|` can no longer break the table. The JSON highlighter in the page uses a pattern without overlapping alternatives (it couldn't be made to backtrack on valid JSON, but now can't at all).
+- CI declares a read-only token for every job explicitly, instead of relying on the repository default.
+
 ## [1.13.1] - 2026-12-03
 
 ### Security

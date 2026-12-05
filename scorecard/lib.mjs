@@ -199,8 +199,8 @@ export function changeSince(prev, cur) {
 export function alreadyThisMonth(date, { files = [], branches = [] } = {}) {
   const month = String(date).slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) return null;
-  return files.find((f) => new RegExp(`^${month}-\\d{2}\\.json$`).test(f))
-    ?? branches.find((b) => new RegExp(`^scorecard/${month}-\\d{2}$`).test(b)) ?? null;
+  return files.find((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.startsWith(`${month}-`))
+    ?? branches.find((b) => /^scorecard\/\d{4}-\d{2}-\d{2}$/.test(b) && b.startsWith(`scorecard/${month}-`)) ?? null;
 }
 
 export const median = (xs) => {
