@@ -6,6 +6,7 @@ import { esc, SECRET_RE, formFields } from './forms.js';
 import { planSmoke, runSmoke, countSmoke } from './smoke.js';
 import { profilesFromConfig } from './config-import.js';
 import { PROTOCOL_VERSIONS } from './protocol.js';
+import { newStats, recordEvent, summarize, CONTEXT_WINDOW } from './stats.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -30,6 +31,7 @@ const state = {
   bigResults: {},         // tool name -> largest oversized result seen this session (chars), for lint
   badErrors: {},          // tool name -> text of an isError result with no useful message, for lint
   pending: new Map(),     // rpc correlation for latency
+  stats: newStats(),      // what this session's traffic says about tool use (Stats tab)
   logFilters: { rpc: true, stderr: true, log: true },
 };
 
@@ -258,6 +260,7 @@ function renderConnCard(s) {
 }
 
 async function onConnected() {
+  state.stats = newStats();
   setStatus('connected');
   state.events = new EventSource(`/api/sessions/${state.session.id}/events`);
   state.events.onmessage = (e) => onEvent(JSON.parse(e.data));
@@ -306,6 +309,7 @@ function onEvent(e) {
     }
     return;
   }
+  if (e.type === 'rpc') { recordEvent(state.stats, e); statsChanged(); }
   addLogRow(e);
 }
 
@@ -504,7 +508,8 @@ function render() {
   renderLintCount();
   renderSmokeCount();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
-  $('.list-pane').hidden = state.tab === 'info';
+  $('.list-pane').hidden = state.tab === 'info' || state.tab === 'stats';
+  renderStatsCount();
 
   const items = itemsForTab();
   const sevDot = { error: 'err', warn: 'warn', info: '' };
@@ -523,6 +528,7 @@ function render() {
 function renderDetail(item) {
   const d = $('#detail');
   if (state.tab === 'info') return void (d.innerHTML = infoHtml());
+  if (state.tab === 'stats') return void (d.innerHTML = statsHtml());
   if (state.tab === 'lint' && !item) return void (d.innerHTML = lintSummaryHtml());
   if (state.tab === 'smoke' && !item) return void (d.innerHTML = smokeHtml());
   if (!state.session) return void (d.innerHTML = '<div class="empty">Connect to an MCP server to begin.</div>');
@@ -694,6 +700,61 @@ function infoHtml() {
     <div class="section"><div class="section-head"><h3>Capabilities</h3></div><div class="section-body"><pre class="json">${highlight(s.capabilities)}</pre></div></div>
     <div class="section"><div class="section-head"><h3>serverInfo</h3></div><div class="section-body"><pre class="json">${highlight(s.serverInfo)}</pre></div></div>
     <div class="section"><div class="section-head"><h3>Connection (secrets masked)</h3></div><div class="section-body"><pre class="json">${highlight(shown)}</pre></div></div>`;
+}
+
+// ---------------------------------------------------------------- session stats
+
+// Many events can arrive at once (a smoke test, a busy server): redraw at most once per frame.
+let statsFrame = 0;
+function statsChanged() {
+  if (statsFrame) return;
+  statsFrame = requestAnimationFrame(() => {
+    statsFrame = 0;
+    renderStatsCount();
+    if (state.tab === 'stats') renderDetail();
+  });
+}
+
+function renderStatsCount() {
+  const s = summarize(state.stats);
+  const el = $('#cStats');
+  el.textContent = s.toolCalls;
+  el.className = `count${s.toolErrors ? ' has-err' : ''}`;
+  el.title = `${s.toolCalls} tool call${s.toolCalls === 1 ? '' : 's'}, ${s.toolErrors} failed`;
+}
+
+const num = (n) => n.toLocaleString('en-US');
+const share = (x) => (x >= 0.1 ? `${Math.round(x * 100)}%` : x > 0 && x < 0.001 ? 'under 0.1%' : `${(x * 100).toFixed(1)}%`);
+const duration = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${Math.floor(ms / 3600000)} h ${Math.round((ms % 3600000) / 60000)} min`);
+
+function statsHtml() {
+  const s = summarize(state.stats, state.tools);
+  if (!state.session && !s.requests) return '<div class="empty">Not connected.</div>';
+  const win = `${num(CONTEXT_WINDOW / 1000)}k`;
+  const unused = state.tools.filter((t) => s.neverCalled.includes(t.name));
+  const unusedTokens = unused.length ? toolListSize(unused).tokens : 0;
+  const tile = (value, label, sub = '') => `<div class="stat"><strong>${value}</strong><span>${label}</span>${sub ? `<span class="hint">${sub}</span>` : ''}</div>`;
+  const ms = (v) => (v === null ? '–' : num(v));
+  return `<h1 class="d-title">Session stats</h1>
+    <p class="hint">What this session's traffic says about how the tools were used, smoke-test calls included. Tokens are estimated as characters ÷ 4, as lint does. Nothing leaves this machine.</p>
+    <div class="stat-tiles">
+      ${tile(num(s.toolCalls), 'tool calls', `${num(s.toolErrors)} failed${s.waiting ? ` · ${num(s.waiting)} waiting` : ''}`)}
+      ${tile(`~${num(s.definitionTokens)}`, 'tokens of tool definitions', `${share(s.windowShare.definitions)} of a ${win} window, on every model request`)}
+      ${tile(`~${num(s.resultTokens)}`, 'tokens of tool results', `${share(s.windowShare.results)} of a ${win} window, added once each`)}
+      ${tile(duration(s.durationMs), 'session', `${num(s.requests)} requests${s.serverRequests ? `, ${num(s.serverRequests)} from the server` : ''}`)}
+    </div>
+    ${s.byTool.length ? `<div class="section"><div class="section-head"><h3>Tools called</h3></div><div class="section-body">
+      <table class="grid stats-table"><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">p50 / p95 ms</th><th class="num">Result tokens, average</th><th class="num">Largest</th></tr>
+      ${s.byTool.map((t) => `<tr><td><button class="link" data-act="opentool" data-name="${esc(t.name)}">${esc(t.name)}</button>${t.inputRounds ? ` <span class="badge info" title="Rounds where the server asked for input first (input_required)">${num(t.inputRounds)} input</span>` : ''}</td>
+        <td class="num">${num(t.calls)}</td><td class="num">${t.errors ? `<span class="badge err">${num(t.errors)}</span>` : '0'}</td>
+        <td class="num">${ms(t.p50)} / ${ms(t.p95)}</td><td class="num">~${num(t.avgTokens)}</td><td class="num">~${num(t.maxTokens)}</td></tr>`).join('')}
+      </table></div></div>` : '<p class="hint">No tool has been called yet. Run one from the Tools tab, or run the smoke test.</p>'}
+    ${unused.length && s.toolCalls ? `<div class="section"><div class="section-head"><h3>Not called (${num(unused.length)} of ${num(state.tools.length)})</h3></div><div class="section-body">
+      <p class="hint">Their definitions still cost ~${num(unusedTokens)} tokens on every model request. In a real session, tools a model never calls are the first to leave out of a client's allowlist.</p>
+      <div class="badges">${unused.map((t) => `<button class="badge link" data-act="opentool" data-name="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div></div></div>` : ''}
+    ${s.byMethod.length ? `<div class="section"><div class="section-head"><h3>Requests</h3><span class="spacer"></span><button class="btn tiny" data-act="resetstats" title="Start counting again from now">Reset</button></div><div class="section-body">
+      <table class="grid"><tr><th>Method</th><th class="num">Requests</th><th class="num">Errors</th></tr>
+      ${s.byMethod.map((m) => `<tr><td><code>${esc(m.method)}</code></td><td class="num">${num(m.requests)}</td><td class="num">${num(m.errors)}</td></tr>`).join('')}</table></div></div>` : ''}`;
 }
 
 // ---------------------------------------------------------------- lint
@@ -1010,6 +1071,8 @@ $('#itemList').addEventListener('click', (e) => {
 $('#detail').addEventListener('click', async (e) => {
   const act = e.target.dataset.act; if (!act) return;
   if (act === 'smoke') return runSmokeTest();
+  if (act === 'opentool') { state.tab = 'tools'; state.selected = e.target.dataset.name; state.draft = null; return render(); }
+  if (act === 'resetstats') { state.stats = newStats(); return render(); }
   const item = currentItem();
   const key = item && `${state.tab}:${item.key}`;
   if (act === 'run' || act === 'read') execute();

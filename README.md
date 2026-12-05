@@ -88,6 +88,11 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - the server's stderr
   - `notifications/message` log entries
   - a `logging/setLevel` control, available when the server declares the `logging` capability (otherwise it reads "no logging support")
+- **Session stats:** the **Stats** tab shows how the session used the tools, from the same traffic as the protocol log:
+  - tool calls, failures and request → response time per tool (median and 95th percentile)
+  - the tokens each tool's results add to the context, on average and at most, next to what the tool definitions cost on every request (as a share of a 200k window)
+  - the tools never called, and what their definitions cost
+  - every request by method, with a **Reset** to count from now. Nothing is stored or sent anywhere.
 - **Breaking changes:** a [lockfile](#breaking-changes) of your tools, and `diff` in CI to flag what would break callers.
 - **Profiles:** saved in your browser. Secrets are never stored, so the app asks for them when you connect. **Import** turns the `mcpServers` JSON from Claude Desktop, Cursor or VS Code into profiles, leaving out secret values.
 - **No build step:** Express on the backend and plain JavaScript in the browser. Light and dark themes follow your system setting, or pick one with the button at the top right; the choice is remembered. The ⓘ button next to it shows the version and project links, and the layout works on phone-sized screens.
