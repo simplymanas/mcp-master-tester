@@ -157,7 +157,7 @@ Lint a local stdio server by mounting its folder into the container, and running
 docker run --rm -v "$PWD:/server:ro" -w /server ghcr.io/simplymanas/mcp-master-tester lint -- node dist/index.js
 ```
 
-`latest` is the newest release. To stay on one version, add a tag: `ghcr.io/simplymanas/mcp-master-tester:1.13` follows the 1.13 releases, and `:1.13.2` never changes. The image is built for `linux/amd64` and `linux/arm64`, so it also runs on Apple Silicon.
+`latest` is the newest release. To stay on one version, add a tag: `ghcr.io/simplymanas/mcp-master-tester:1.14` follows the 1.14 releases, and `:1.14.0` never changes. The image is built for `linux/amd64` and `linux/arm64`, so it also runs on Apple Silicon.
 
 The container runs the server with Node 22 on Alpine Linux and the `node_modules` in that folder, so run `npm install` there first. If the server has native add-ons and you installed on macOS or Windows, those won't load in the container: install inside it instead, or lint the server over HTTP. The image has Node only, so servers started with `uvx` or `python` need their own image.
 
@@ -235,7 +235,7 @@ The outputs `lint`, `smoke`, `diff`, `eval`, `registry` and `spec` are `passed`,
 
 By default the smoke test only calls tools marked read-only, with made-up arguments. If the server in CI holds anything you care about, list the tools to run in `tools`.
 
-`@v1` follows the latest 1.x release. To stay on one version, use `@v1.13.2` or a commit SHA.
+`@v1` follows the latest 1.x release. To stay on one version, use `@v1.14.0` or a commit SHA.
 
 ## Lint in CI
 

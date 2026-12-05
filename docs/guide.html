@@ -63,7 +63,11 @@
       </li>
       <li><a href="#registry">Registry entry check</a></li>
       <li><a href="#spec">2026-07-28 spec check</a></li>
-      <li><a href="#ci">GitHub Actions</a></li>
+      <li><a href="#ci">GitHub Actions</a>
+        <ul>
+          <li><a href="#ci-docker">Docker image</a></li>
+        </ul>
+      </li>
       <li><a href="#security">Security</a></li>
       <li><a href="#limitations">Limitations</a></li>
     </ul>
@@ -445,11 +449,16 @@ jobs:
           </tbody>
         </table>
       </div>
-      <p>The outputs <code>lint</code>, <code>smoke</code>, <code>diff</code> and <code>eval</code> are <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>. <code>@v1</code> follows the latest 1.x release; use <code>@v1.13.2</code> or a commit SHA to stay on one version.</p>
+      <p>The outputs <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>eval</code>, <code>registry</code> and <code>spec</code> are <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>. <code>@v1</code> follows the latest 1.x release; use <code>@v1.14.0</code> or a commit SHA to stay on one version.</p>
       <p>On another CI system, or to control every flag, run the commands directly. With <code>--format github</code>, findings still show as annotations on GitHub. Add <code>--tool</code> for each tool if the server in CI holds anything you care about.</p>
       <pre><code>- run: npm ci &amp;&amp; npm run build
 - run: npx -y mcp-master-tester lint --format github --fail-on warn -- node dist/index.js
 - run: npx -y mcp-master-tester smoke --format github --args smoke.json -- node dist/index.js</code></pre>
+      <h3 id="ci-docker">Without Node: the Docker image</h3>
+      <p>Each release is also published as a container image, <code>ghcr.io/simplymanas/mcp-master-tester</code>, for <code>linux/amd64</code> and <code>linux/arm64</code>. It runs <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>registry</code> and <code>spec</code>. Lint a remote server, or a local one by mounting its folder and running there with <code>-w</code>:</p>
+      <pre><code>docker run --rm ghcr.io/simplymanas/mcp-master-tester lint --url https://example.com/mcp
+docker run --rm -v "$PWD:/server:ro" -w /server ghcr.io/simplymanas/mcp-master-tester lint -- node dist/index.js</code></pre>
+      <p><code>latest</code> is the newest release; a tag such as <code>:1.14</code> or <code>:1.14.0</code> stays on one version. The container runs the server with Node 22 on Alpine Linux, so run <code>npm install</code> in the folder first, and servers started with <code>uvx</code> or <code>python</code> need their own image. <code>eval</code> and <code>--tokenizer o200k</code> aren't in the image; run those with <code>npx</code>. The web UI isn't served from the image: run it on your own machine.</p>
     </section>
 
     <section id="security">
