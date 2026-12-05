@@ -124,7 +124,9 @@ export function checkScanResult(raw, id) {
   const re = raw.relisted;
   const relisted = re && typeof re === 'object' && typeof re.same === 'boolean' && Number.isInteger(re.tools) && re.tools >= 0 && re.tools <= LIMITS.tools
     ? { same: re.same, tools: re.tools } : null;
-  return { ok: true, tools: raw.tools, server, relisted, ms: Number.isFinite(raw.ms) ? raw.ms : null };
+  // The protocol version the server settled on: a date, such as 2026-07-28, or nothing.
+  const protocolVersion = typeof raw.protocolVersion === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.protocolVersion) ? raw.protocolVersion : null;
+  return { ok: true, tools: raw.tools, server, protocolVersion, relisted, ms: Number.isFinite(raw.ms) ? raw.ms : null };
 }
 
 const size = (x) => JSON.stringify(x ?? null).length;
