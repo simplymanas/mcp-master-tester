@@ -4,6 +4,10 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **The container image is published to GitHub Container Registry on every release.** `docker run --rm ghcr.io/simplymanas/mcp-master-tester lint --url https://example.com/mcp` now runs without building anything. A new workflow, `image.yml`, starts when a release is published (or by hand), builds the image for `linux/amd64` and `linux/arm64`, lints a fixture server inside it and pushes nothing if that fails. The tags come from the release number: `1.13.2`, `1.13` and `latest`. It signs in with the workflow's own `GITHUB_TOKEN`, only that job can write packages, and every action it uses is pinned to a full commit. The image carries the OCI labels that link the package to this repository and show the MIT licence. The README's "Run in Docker" section now starts with the published image, and building it yourself is the second option. The npm package is unchanged. Contributed by Mohamed Salah (#80).
+
 ## [1.13.2] - 2026-12-05
 
 ### Added
