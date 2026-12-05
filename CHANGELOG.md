@@ -6,7 +6,16 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ### Added
 
+- **MCP protocol version 2026-07-28.** The stateless revision drops the `initialize` handshake and the session, and servers describe themselves through `server/discover`. Every command and the web UI now ask the server with `server/discover` first, connect without a handshake when it supports 2026-07-28, and fall back to `initialize` for older servers. The version they settled on is shown in the connection panel, at the top of each command's output, and as `server.protocolVersion` in JSON output. On 2026-07-28 connections, a server that asks for input with `input_required` gets the elicitation form as before, the log level travels with each request, list changes arrive on a `subscriptions/listen` stream, and Ping asks `server/discover` instead. See "Protocol versions" in the README.
+- **`--protocol <version>`** (and the Action input `protocol`, and a Protocol menu in the connection panel): `auto` by default, or one version the server must support, such as `2026-07-28` or `2025-11-25`. If it doesn't, the command exits with code 2, so CI can check that a server keeps supporting a version.
 - **The container image is published to GitHub Container Registry on every release.** `docker run --rm ghcr.io/simplymanas/mcp-master-tester lint --url https://example.com/mcp` now runs without building anything. A new workflow, `image.yml`, starts when a release is published (or by hand), builds the image for `linux/amd64` and `linux/arm64`, lints a fixture server inside it and pushes nothing if that fails. The tags come from the release number: `1.13.2`, `1.13` and `latest`. It signs in with the workflow's own `GITHUB_TOKEN`, only that job can write packages, and every action it uses is pinned to a full commit. The image carries the OCI labels that link the package to this repository and show the MIT licence. The README's "Run in Docker" section now starts with the published image, and building it yourself is the second option. The npm package is unchanged. Contributed by Mohamed Salah (#80).
+
+### Changed
+
+- The MCP client is now the v2 TypeScript SDK (`@modelcontextprotocol/client` 2.4), which replaces `@modelcontextprotocol/sdk` 1.x as the runtime dependency. Installing the package takes about 5 MB less (21.8 MB instead of 27.0 MB of dependencies).
+- On stdio, `auto` asks `server/discover` through a short-lived second copy of the server, because some older servers exit when the first message isn't `initialize`. A server that never answers counts as an older one after half the `--timeout`. Pass `--protocol` with a version to skip the question.
+- Lists (tools, resources, prompts) are always fetched from the server, never from a cached copy, even when a 2026-07-28 server's `ttlMs` would allow one: a tester shows what the server sends now.
+- The roadmap drops sampling, deprecated in 2026-07-28. Roots are marked deprecated, and resource subscriptions now cover `subscriptions/listen`.
 
 ## [1.13.2] - 2026-12-05
 

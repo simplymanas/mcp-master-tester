@@ -65,7 +65,7 @@ test('lint: --format json is machine-readable', async () => {
   const r = await run('lint', '--format', 'json', '--', 'node', fixture);
   assert.equal(r.code, 1);
   const j = JSON.parse(r.stdout);
-  assert.deepEqual(j.server, { name: 'lint-fixture', version: '0.0.1' });
+  assert.deepEqual(j.server, { name: 'lint-fixture', version: '0.0.1', protocolVersion: '2025-11-25' });
   assert.deepEqual(j.counts, { error: 2, warn: 2, info: 3 });
   assert.equal(j.passed, false);
   assert.equal(j.tools, 3);
@@ -277,7 +277,7 @@ test('smoke: --format json is machine-readable', async () => {
   const r = await run('smoke', '--format', 'json', '--timeout', '1500', '--', 'node', smokeFixture, 'broken');
   assert.equal(r.code, 1);
   const j = JSON.parse(r.stdout);
-  assert.deepEqual(j.server, { name: 'smoke-fixture', version: '0.0.1' });
+  assert.deepEqual(j.server, { name: 'smoke-fixture', version: '0.0.1', protocolVersion: '2025-11-25' });
   assert.deepEqual(j.counts, { pass: 2, warn: 1, fail: 3, skip: 1 });
   assert.equal(j.passed, false);
   assert.equal(j.failOn, 'fail');
@@ -499,4 +499,33 @@ test('registry: usage errors and a missing file exit 2', async () => {
   const bad = path.join(tmp, 'bad.json');
   writeFileSync(bad, '{ not json');
   assert.match((await run('registry', bad)).stderr, /is not valid JSON/);
+});
+
+// ---------- MCP 2026-07-28 ----------
+
+const modernFixture = path.join(root, 'test/fixtures/modern-server.js');
+
+test('--protocol: auto connects to a 2026-07-28 server without initialize, and to a 2025 server with it', async () => {
+  const modern = await run('lint', '--format', 'json', '--', 'node', modernFixture, 'strict');
+  assert.equal(modern.code, 0, modern.stderr);
+  assert.deepEqual(JSON.parse(modern.stdout).server, { name: 'modern-fixture', version: '2.0.0', protocolVersion: '2026-07-28' });
+  const text = await run('smoke', '--', 'node', modernFixture);
+  assert.match(text.stdout, /· stdio · protocol 2026-07-28\n/);
+  assert.match(text.stdout, /pass\s+get_weather/);
+  const legacy = await run('lint', '--', 'node', smokeFixture);
+  assert.match(legacy.stdout, /· protocol 2025-11-25\n/);
+});
+
+test('--protocol: a version the server lacks fails with exit 2, and an unknown version is a usage error', async () => {
+  const pinned = await run('lint', '--protocol', '2026-07-28', '--', 'node', smokeFixture);
+  assert.equal(pinned.code, 2);
+  assert.match(pinned.stderr, /did not offer pinned protocol version 2026-07-28/);
+  const old = await run('lint', '--protocol', '2025-11-25', '--', 'node', modernFixture, 'strict');
+  assert.equal(old.code, 2);
+  assert.match(old.stderr, /Unsupported protocol version/i);
+  const older = await run('lint', '--protocol', '2025-06-18', '--format', 'json', '--', 'node', smokeFixture);
+  assert.equal(JSON.parse(older.stdout).server.protocolVersion, '2025-06-18');
+  const bad = await run('lint', '--protocol', 'latest', '--', 'node', smokeFixture);
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /--protocol must be auto or one of 2026-07-28/);
 });

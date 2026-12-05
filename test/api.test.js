@@ -226,3 +226,92 @@ test('rejects invalid requests', async () => {
   const unknownSession = await api('/sessions/does-not-exist/tools/list', {});
   assert.equal(unknownSession.status, 404);
 });
+
+// ---------- MCP 2026-07-28 ----------
+
+const modernFixture = path.join(root, 'test/fixtures/modern-server.js');
+
+// Reads the session's event stream until `match` returns true for an event, and returns that event.
+async function nextEvent(id, match, ms = 5000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(`${BASE}/sessions/${id}/events`, { signal: controller.signal });
+    const reader = res.body.getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error('event stream ended');
+      buffer += new TextDecoder().decode(value);
+      const lines = buffer.split('\n\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line.replace(/^data: /, ''));
+        if (match(event)) return event;
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+test('2026-07-28: connects without initialize and reports the version', async () => {
+  const { json } = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [modernFixture, 'strict'] });
+  assert.equal(json.ok, true, json.error);
+  assert.equal(json.result.protocolVersion, '2026-07-28');
+  assert.equal(json.result.serverInfo.name, 'modern-fixture');
+  const id = json.result.id;
+
+  const tools = await api(`/sessions/${id}/tools/list`, {});
+  assert.deepEqual(tools.json.result.tools.map((t) => t.name), ['get_weather', 'book_table']);
+  const call = await api(`/sessions/${id}/tools/call`, { name: 'get_weather', arguments: { city: 'Oslo' } });
+  assert.deepEqual(call.json.result.structuredContent, { city: 'Oslo', celsius: 21 });
+  assert.equal(call.json.outputSchemaError, undefined);
+  assert.equal((await api(`/sessions/${id}/ping`)).json.ok, true, 'ping asks server/discover instead');
+
+  const sent = await nextEvent(id, (e) => e.type === 'rpc' && e.dir === 'out');
+  assert.notEqual(sent.msg.method, 'initialize');
+  await api(`/sessions/${id}`, undefined, 'DELETE');
+});
+
+test('2026-07-28: the log level chosen in the UI travels with each request', async () => {
+  const { json } = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [modernFixture] });
+  const id = json.result.id;
+  await api(`/sessions/${id}/tools/list`, {});
+  assert.equal((await api(`/sessions/${id}/logging/level`, { level: 'info' })).json.ok, true);
+  const log = nextEvent(id, (e) => e.type === 'log');
+  await api(`/sessions/${id}/tools/call`, { name: 'get_weather', arguments: { city: 'Pune' } });
+  assert.equal((await log).params.data, 'weather for Pune');
+  await api(`/sessions/${id}`, undefined, 'DELETE');
+});
+
+test('2026-07-28: a server that asks for input (input_required) gets the answer from the UI form', async () => {
+  const { json } = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [modernFixture] });
+  const id = json.result.id;
+  const asked = nextEvent(id, (e) => e.type === 'elicit');
+  const call = api(`/sessions/${id}/tools/call`, { name: 'book_table', arguments: {} });
+  const { reqId, params } = await asked;
+  assert.equal(params.message, 'How many people?');
+  await api(`/sessions/${id}/elicit/${reqId}`, { action: 'accept', content: { count: 4 } });
+  assert.equal((await call).json.result.content[0].text, 'Booked for 4');
+  await api(`/sessions/${id}`, undefined, 'DELETE');
+});
+
+test('protocol: auto falls back to initialize for a 2025 server, and a pinned version that the server lacks fails clearly', async () => {
+  const legacy = path.join(root, 'test/fixtures/smoke-server.js');
+  const auto = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [legacy] });
+  assert.equal(auto.json.result.protocolVersion, '2025-11-25');
+  await api(`/sessions/${auto.json.result.id}`, undefined, 'DELETE');
+
+  const pinned = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [legacy], protocol: '2026-07-28' });
+  assert.equal(pinned.json.ok, false);
+  assert.match(pinned.json.error, /did not offer pinned protocol version 2026-07-28/);
+
+  const old = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [modernFixture, 'strict'], protocol: '2025-11-25' });
+  assert.equal(old.json.ok, false);
+  assert.match(old.json.error, /Unsupported protocol version/i);
+
+  const bad = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [legacy], protocol: '1999' });
+  assert.equal(bad.status, 400);
+});
