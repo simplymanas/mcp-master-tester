@@ -53,7 +53,10 @@ const describe = (response) => (response?.error ? `error ${response.error.code}:
 // connection; notifications are every notification the server sent during the run.
 export function checkSpec({ exchanges = [], notifications = [], transport = 'stdio', era, capabilities = {} }) {
   if (era !== 'modern') {
-    return [finding('era', 'server', `doesn't support ${SPEC_VERSION}: it answered server/discover with ${describe(exchanges.find((e) => e.method === 'server/discover' && !e.probe)?.response)} and connected with initialize instead. Move it to an SDK that supports ${SPEC_VERSION} (for TypeScript, @modelcontextprotocol/server 2.x), or test the version it speaks with lint and smoke.`)];
+    // Over stdio the question goes to a separate copy of the server, so there may be no answer to quote.
+    const asked = exchanges.find((e) => e.method === 'server/discover' && !e.probe)?.response;
+    const how = asked ? `it answered server/discover with ${describe(asked)}, so the connection used initialize instead` : 'asked with server/discover, it gave no sign of supporting it, so the connection used initialize instead';
+    return [finding('era', 'server', `doesn't support ${SPEC_VERSION}: ${how}. Move it to an SDK that supports ${SPEC_VERSION} (for TypeScript, @modelcontextprotocol/server 2.x), or test the version it speaks with lint and smoke.`)];
   }
   const findings = [];
   const http = transport !== 'stdio';

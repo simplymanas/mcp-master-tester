@@ -416,7 +416,7 @@ npx mcp-master-tester spec --url http://localhost:3000/mcp</code></pre>
   "command": "npx",
   "args": ["-y", "mcp-master-tester", "record", "--", "node", "/path/to/dist/index.js"]
 }</code></pre>
-      <p>Use the client as usual. Each session goes to a new file in <code>~/.mcp-master-tester/recordings/</code> (or <code>--out &lt;file&gt;</code>). Then <code>npx mcp-master-tester stats &lt;file&gt;</code> shows, for each tool, the calls, failures, median and 95th-percentile time, and the tokens its results add to the context, next to what the tool definitions cost on every request, and lists the tools never called. <code>--format json</code> gives the same numbers for a script, and the web UI's Stats tab opens the same file with <strong>Open a recording</strong>.</p>
+      <p>Use the client as usual. Each session goes to a new file in <code>~/.mcp-master-tester/recordings/</code>; with <code>--out &lt;file&gt;</code>, every session is added to that one file, and <code>stats</code> adds them up. Then <code>npx mcp-master-tester stats &lt;file&gt;</code> shows, for each tool, the calls, failures, median and 95th-percentile time, and the tokens its results add to the context, next to what the tool definitions cost on every request, and lists the tools never called. <code>--format json</code> gives the same numbers for a script, and the web UI's Stats tab opens the same file with <strong>Open a recording</strong>.</p>
       <p>The file holds what the client and server exchanged, real data included. It is readable by you only, values of arguments named like keys or tokens are masked, and nothing is sent anywhere: delete it when you're done. For a remote server, connect the web UI and use the Stats tab.</p>
     </section>
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
   <title>MCP Master Tester: test any MCP server</title>
-  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check and a 2026-07-28 spec check. Free and open source. One npx command, two dependencies.">
+  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording. Free and open source. One npx command, two dependencies.">
   <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MCP Master Tester: test any MCP server">
@@ -59,8 +59,8 @@
 
   <section class="band first">
     <div class="wrap">
-      <h2>One tool, seven jobs</h2>
-      <p class="intro">Point it at a server, either a local command over stdio or a remote URL, on <span style="white-space: nowrap">MCP 2026-07-28</span> or the 2025 versions. Use the web UI while you build, and the same checks from the command line in CI.</p>
+      <h2>One tool, eight jobs</h2>
+      <p class="intro">Point it at a server, either a local command over stdio or a remote URL, on <span class="nowrap">MCP 2026-07-28</span> or the 2025 versions. Use the web UI while you build, and the same checks from the command line in CI.</p>
       <div class="trio jobs">
         <div class="card">
           <span class="tag">Explore</span>
@@ -91,6 +91,11 @@
           <span class="tag">Registry</span>
           <h3>Check your registry entry</h3>
           <p>Clients start your server from its server.json in the MCP Registry. Check that file before you publish, and see the exact command clients will run, so an entry that starts the wrong program never ships.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Record</span>
+          <h3>See what a real session used</h3>
+          <p>Put it between Claude Code, Cursor or Claude Desktop and your server. It passes everything through and saves the session on your machine: calls, failures and timings per tool, how many tokens each tool's results add, and the tools never called.</p>
         </div>
         <div class="card">
           <span class="tag">Spec</span>
