@@ -4,7 +4,8 @@
 //
 //   node scorecard/scan.mjs <plan.json> <out dir> [--jobs N] [--timeout ms]
 //
-// Writes <out dir>/<id>.json for each server: { id, ok, ms, server, tools } or { id, ok: false, error }.
+// Writes <out dir>/<id>.json for each server: { id, ok, ms, server, protocolVersion, tools, relisted } or
+// { id, ok: false, error }.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,9 @@ const opt = (name, dflt) => { const i = process.argv.indexOf(name); return i > 0
 const JOBS = opt('--jobs', 4);
 const TIMEOUT = opt('--timeout', 180000);
 const MAX_OUTPUT = 20 * 1024 * 1024;
+// How long the server/discover question may take before the scan falls back to initialize: a third of
+// the time each server gets, so an older server that ignores the question still has time to answer.
+const PROBE = Math.max(1000, Math.round(TIMEOUT / 3));
 const one = path.join(path.dirname(fileURLToPath(import.meta.url)), 'scan-one.mjs');
 
 // Scratch folders for the servers that need one (Filesystem, Memory, Git). In the container this is /work.
@@ -33,7 +37,7 @@ const runnable = plan.servers.filter((s) => !s.problem && (s.url || s.command?.l
 
 function scan(s) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [one, Buffer.from(JSON.stringify(s)).toString('base64'), work], { cwd: work, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const p = spawn(process.execPath, [one, Buffer.from(JSON.stringify(s)).toString('base64'), work, String(PROBE)], { cwd: work, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     let out = '';
     p.stdout.on('data', (d) => { if (out.length < MAX_OUTPUT) out += d; });
     const kill = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} };

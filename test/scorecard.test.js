@@ -115,6 +115,10 @@ test('checkScanResult trusts nothing the scan wrote', () => {
     assert.equal(checkScanResult({ id: 'mine', ok: true, tools, relisted: bad }, 'mine').relisted, null, JSON.stringify(bad));
   }
   assert.equal(checkScanResult({ id: 'mine', ok: true, tools }, 'mine').relisted, null, 'older scans have none');
+  assert.equal(checkScanResult({ id: 'mine', ok: true, tools, protocolVersion: '2026-07-28' }, 'mine').protocolVersion, '2026-07-28');
+  for (const bad of ['<b>2026</b>', '2026-07-28x', 20260728, { v: 1 }]) {
+    assert.equal(checkScanResult({ id: 'mine', ok: true, tools, protocolVersion: bad }, 'mine').protocolVersion, null, JSON.stringify(bad));
+  }
 });
 
 test('hasEnum and paramsEnum: parameters that list their allowed values', () => {
@@ -239,7 +243,7 @@ test('page: tokens per tool, how concentrated size and missing labels are, enums
   assert.match(html, /the most per tool is HEAVY, at [\d,]+ per tool across 2 tools/);
   assert.match(html, /The 3 tools without labels are on 1 server, and the one with the most account for 100% of them; BARE alone has 3\. 5 of 6 servers label every tool\./);
   assert.match(html, /\d+ of \d+ list their allowed values as an enum/);
-  assert.match(html, /1 server gave a different tool list when asked a second time in the same session: HEAVY\./);
+  assert.match(html, /1 server gave a different tool list when asked a second time: HEAVY\./);
   assert.match(html, /<code>tools\/list<\/code> \(twice, to check the list is stable\)/);
   assert.match(html, /Clients that load tools on demand/);
   const c = concentration(data.servers.filter((r) => r.metrics));
@@ -308,6 +312,7 @@ test('end to end: scan the fixture servers, then build the data and the page', a
     const plan = planFor([
       { id: 'smoke', name: 'Smoke fixture', by: 'tests', rank: 1, downloads: 100, source: 'top', package: { type: 'npm', identifier: 'smoke', version: '1' }, command: fixture('smoke-server.js'), env: {}, needs: [] },
       { id: 'lint', name: 'Lint fixture', by: 'tests', rank: 2, downloads: 50, source: 'top', package: { type: 'npm', identifier: 'lint', version: '1' }, command: fixture('lint-server.js'), env: {}, needs: [] },
+      { id: 'modern', name: 'Modern fixture', by: 'tests', rank: 7, downloads: 1, source: 'top', package: { type: 'npm', identifier: 'modern', version: '1' }, command: fixture('raw-modern-server.js'), env: {}, needs: [] },
       { id: 'shifting', name: 'Shifting fixture', by: 'tests', rank: 6, downloads: 1, source: 'top', package: { type: 'npm', identifier: 'shifting', version: '1' }, command: fixture('shifting-list-server.js'), env: {}, needs: [] },
       { id: 'hangs', name: 'Hangs', by: 'tests', rank: 3, downloads: 10, source: 'top', package: null, command: ['node', '-e', 'setInterval(() => {}, 1000)'], env: {}, needs: [] },
       { id: 'missing', name: 'Missing', by: 'tests', rank: 4, downloads: 5, source: 'top', package: null, command: ['no-such-command-mcpt'], env: {}, needs: [] },
@@ -330,7 +335,7 @@ test('end to end: scan the fixture servers, then build the data and the page', a
 
     const build = await node(['scorecard/build.mjs', planFile, scanDir, docs]);
     assert.equal(build.code, 0, build.stdout + build.stderr);
-    assert.match(build.stdout, /scorecard 2026-12-01: 3 of 6 servers measured/);
+    assert.match(build.stdout, /scorecard 2026-12-01: 4 of 7 servers measured/);
     const data = JSON.parse(readFileSync(path.join(docs, 'scorecard', '2026-12-01.json'), 'utf8'));
     assert.equal(data.previous, '2026-11-01');
     const by = Object.fromEntries(data.servers.map((r) => [r.id, r]));
@@ -341,11 +346,19 @@ test('end to end: scan the fixture servers, then build the data and the page', a
     assert.deepEqual(by.smoke.relisted, { same: true, tools: 4 }, 'listed twice, the same both times');
     assert.deepEqual(by.shifting.relisted, { same: false, tools: 2 }, 'a list that changes on the second request is caught');
     assert.equal(by.shifting.metrics.tools, 1, 'the first listing is the one measured');
+    // A server that speaks only 2026-07-28 rejects initialize; it's measured after server/discover.
+    assert.match(scan.stdout, /listed modern +2 tools/);
+    assert.deepEqual([by.modern.protocolVersion, by.modern.relisted], ['2026-07-28', { same: true, tools: 2 }]);
+    assert.equal(by.modern.server.name, 'raw-modern-fixture', 'its name comes from server/discover');
+    assert.equal(by.smoke.protocolVersion, '2025-11-25', 'an older server gets the 2025 handshake');
     const html = readFileSync(path.join(docs, 'scorecard.html'), 'utf8');
     assert.match(html, /Compared with the scorecard of 1 November 2026: 1 server changed its tool list, adding 1 tool/);
     assert.match(html, /<strong>Hangs<\/strong>.*no answer within 3 minutes/);
     assert.match(html, /<strong>Needs setup<\/strong>.*needs a setting/);
-    assert.match(html, /1 server gave a different tool list when asked a second time in the same session: Shifting fixture\./);
+    assert.match(html, /1 server gave a different tool list when asked a second time: Shifting fixture\./);
+    assert.match(html, /<strong>Protocol:<\/strong> 1 of 4 servers speak 2026-07-28, the stateless revision: Modern fixture\. The others answered with 2025-11-25 \(3\)\./);
+    assert.match(html, /Modern fixture<span class="pkg">modern 1.0.0<\/span><span class="pkg">MCP 2026-07-28<\/span>/);
+    assert.match(html, /first asked <code>server\/discover<\/code>/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
