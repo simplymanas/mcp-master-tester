@@ -145,23 +145,19 @@ Requires **Node.js 20+**. To use a different port, set `PORT`, for example `PORT
 
 ### Run in Docker
 
-The repository has a `Dockerfile`, so you can run the CLI checks without installing Node, for example in a CI system other than GitHub Actions. Build the image once:
+The image is published to GitHub Container Registry with every release, so you can run the CLI checks without installing Node, for example in a CI system other than GitHub Actions. Lint a remote server:
 
 ```bash
-docker build -t mcp-master-tester .
-```
-
-Lint a remote server:
-
-```bash
-docker run --rm mcp-master-tester lint --url https://example.com/mcp --header "Authorization: Bearer $TOKEN"
+docker run --rm ghcr.io/simplymanas/mcp-master-tester lint --url https://example.com/mcp --header "Authorization: Bearer $TOKEN"
 ```
 
 Lint a local stdio server by mounting its folder into the container, and running there with `-w`:
 
 ```bash
-docker run --rm -v "$PWD:/server:ro" -w /server mcp-master-tester lint -- node dist/index.js
+docker run --rm -v "$PWD:/server:ro" -w /server ghcr.io/simplymanas/mcp-master-tester lint -- node dist/index.js
 ```
+
+`latest` is the newest release. To stay on one version, add a tag: `ghcr.io/simplymanas/mcp-master-tester:1.13` follows the 1.13 releases, and `:1.13.2` never changes. The image is built for `linux/amd64` and `linux/arm64`, so it also runs on Apple Silicon.
 
 The container runs the server with Node 22 on Alpine Linux and the `node_modules` in that folder, so run `npm install` there first. If the server has native add-ons and you installed on macOS or Windows, those won't load in the container: install inside it instead, or lint the server over HTTP. The image has Node only, so servers started with `uvx` or `python` need their own image.
 
@@ -170,6 +166,16 @@ The container runs the server with Node 22 on Alpine Linux and the `node_modules
 Not in the image: `eval`, which needs the Anthropic or OpenAI SDK, and `--tokenizer o200k`, which needs gpt-tokenizer. Run those with `npx`.
 
 The web UI listens on `127.0.0.1` only, on purpose: it can start commands on the machine it runs on. Inside a container that address is the container's own loopback, so a published port cannot reach it, and the image is not meant to serve the UI. Run the UI on your own machine with `npx mcp-master-tester`, and keep the default host.
+
+#### Build it yourself
+
+The repository has a `Dockerfile`. Build the image once from a checkout:
+
+```bash
+docker build -t mcp-master-tester .
+```
+
+Then use `mcp-master-tester` in place of `ghcr.io/simplymanas/mcp-master-tester` in the commands above.
 
 ## GitHub Action
 

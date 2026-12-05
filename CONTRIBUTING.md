@@ -54,7 +54,7 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 | `test/action.test.js` | Tests for the GitHub Action's inputs, summary and outputs |
 | `test/scorecard.test.js` | Tests for the monthly scorecard, including an end-to-end run against the fixture servers |
 | `action.yml`, `action/run.mjs` | The GitHub Action (not in the npm package) |
-| `Dockerfile`, `.dockerignore` | The container image for the command-line checks (not in the npm package). CI builds it and lints a fixture server inside it |
+| `Dockerfile`, `.dockerignore` | The container image for the command-line checks (not in the npm package). CI builds it and lints a fixture server inside it. `.github/workflows/image.yml` publishes it to GHCR on each release |
 | `scorecard/` | The monthly scorecard (not in the npm package): `select.mjs` picks the servers from the registry and download counts, `scan.mjs` lists their tools inside the container in `scorecard/Dockerfile`, `build.mjs` and `page.mjs` write `docs/scorecard/<date>.json` and `docs/scorecard.html`, and `already.mjs` stops a late scheduled run when the month already has a scorecard. Run by `.github/workflows/scorecard.yml` on the 1st of each month |
 | `test/fixtures/` | Small MCP servers the tests run against (not test files themselves). The 2025-protocol ones use `legacy-mcp.js`, a server with no dependencies, so CI can run them where only the tester's own packages are installed. `modern-server.js` speaks 2026-07-28, on the v2 server SDK. `raw-modern-server.js` speaks it by hand, over stdio or HTTP, and breaks any rule you name, for the spec tests |
 
