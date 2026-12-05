@@ -4,6 +4,8 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-05
+
 ### Added
 
 - **A Dockerfile for the command-line checks**, for CI systems other than GitHub Actions and machines without Node. Build it from the repository with `docker build -t mcp-master-tester .`; the README's "Run in Docker" section shows linting a remote server and a local one. The web UI stays on `127.0.0.1` and isn't served from the image. CI builds the image and lints a fixture server inside it. The image isn't published to a registry yet. Contributed by Mohamed Salah (#72), the project's first outside contribution.
@@ -293,7 +295,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...HEAD
+[1.13.2]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.11.0...v1.12.0

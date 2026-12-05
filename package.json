@@ -1,6 +1,6 @@
 {
   "name": "mcp-master-tester",
-  "version": "1.13.1",
+  "version": "1.13.2",
   "description": "Debug any MCP server in a local web UI, then guard it in CI: lint with a token budget, a smoke test, a lockfile diff that catches breaking changes, tool-selection evals and a registry entry check. stdio, Streamable HTTP and SSE; a GitHub Action.",
   "type": "module",
   "bin": {
@@ -74,6 +74,6 @@
     "@anthropic-ai/sdk": "^1.13.0",
     "@modelcontextprotocol/server-everything": "^2026.8.31",
     "gpt-tokenizer": "^4.1.2",
-    "openai": "7.57.0"
+    "openai": "7.68.0"
   }
 }
