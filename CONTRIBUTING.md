@@ -32,6 +32,7 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 | `public/forms.js` | Argument forms built from a JSON Schema, as pure functions with no DOM access |
 | `public/lint.js` | Lint rules as pure functions, with no DOM access |
 | `public/smoke.js` | Smoke test logic as pure functions: what runs, what is sent, how answers are judged |
+| `record.js` | `record`: passes a client's stdio session through to the server and saves each message to a file |
 | `public/stats.js` | Session statistics as pure functions over the protocol log's events: calls, failures, timings and result tokens per tool |
 | `public/config-import.js` | Turns a Claude Desktop, Cursor or VS Code config into profiles, as pure functions |
 | `public/diff.js` | The tool lockfile and how each change between two snapshots is graded, as pure functions |
@@ -44,6 +45,7 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 | `test/lint.test.js` | Unit tests for the lint rules |
 | `test/smoke.test.js` | Unit tests for the smoke test logic |
 | `test/stats.test.js` | Unit tests for the session statistics |
+| `test/record.test.js` | `record` with a real client and server, and `stats` reading the recording back |
 | `test/forms.test.js` | Unit tests that hostile schema text never becomes markup |
 | `test/package.test.js` | Weight budget: dependency list, package size and published files |
 | `test/cli.test.js` | Tests for `lint` and `smoke` from the command line |

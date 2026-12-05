@@ -57,7 +57,7 @@ test('the published package stays within its size budget', () => {
 });
 
 test('only the app is published: no tests, docs images or local files', () => {
-  const allowed = /^(LICENSE|README\.md|package\.json|cli\.js|server\.js|public\/[\w.-]+\.(js|css|html))$/;
+  const allowed = /^(LICENSE|README\.md|package\.json|cli\.js|server\.js|record\.js|public\/[\w.-]+\.(js|css|html))$/;
   const unexpected = packed.files.map((f) => f.path).filter((p) => !allowed.test(p));
   assert.deepEqual(unexpected, []);
 });
@@ -69,4 +69,12 @@ test('the page loads nothing from other hosts', () => {
   assert.deepEqual(loaded.filter((url) => /^(?:[a-z]+:)?\/\//i.test(url)), [], 'scripts, styles and images must be local files');
   const css = readFileSync(path.join(root, 'public/style.css'), 'utf8');
   assert.doesNotMatch(css, /@import|url\(\s*['"]?(?:https?:)?\/\//i, 'style.css must not load remote fonts or styles');
+});
+
+test('the Docker image copies every file the npm package publishes', () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const copied = readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n')
+    .filter((l) => /^COPY\s/.test(l) && !/package(-lock)?\.json/.test(l))
+    .flatMap((l) => l.replace(/^COPY\s+/, '').split(/\s+/).slice(0, -1));
+  assert.deepEqual(pkg.files.filter((f) => !copied.includes(f)), [], 'add it to a COPY line in the Dockerfile');
 });

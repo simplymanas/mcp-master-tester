@@ -137,6 +137,7 @@ code, pre { font-family: var(--mono); }
 .grid .num, .grid th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
 button.link { background: none; border: 0; padding: 0; font: 12px var(--mono); color: var(--accent); cursor: pointer; text-align: left; }
 button.badge.link { cursor: pointer; }
+.warn-text { color: var(--warn); }
 .badge { font: 10px var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; color: var(--muted); }
 .badge.ok { color: var(--ok); border-color: var(--ok); } .badge.err { color: var(--err); border-color: var(--err); }
 .badge.warn { color: var(--warn); border-color: var(--warn); } .badge.info { color: var(--info); border-color: var(--info); }
