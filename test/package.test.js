@@ -18,8 +18,8 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 // than one provider and server. Set once for the whole release; measure again when it ships.
 // Contributor docs and the detailed smoke-test reference moved out of the README to the website and
 // CONTRIBUTING.md to keep the README itself small.
-const MAX_TARBALL_BYTES = 96_000;    // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 92 kB at 1.14.0)
-const MAX_UNPACKED_BYTES = 310_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 297 kB at 1.14.0)
+const MAX_TARBALL_BYTES = 104_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 99 kB at 1.14.0 with spec)
+const MAX_UNPACKED_BYTES = 335_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 322 kB at 1.14.0 with spec)
 
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
