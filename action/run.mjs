@@ -56,6 +56,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
   if (needsServer && !command && !url) throw new InputError('No server given: set command (a stdio server, e.g. "node dist/index.js") or url.');
 
   const common = ['--format', 'github', '--timeout', get('TIMEOUT') || '30000'];
+  if (get('PROTOCOL') && get('PROTOCOL') !== 'auto') common.push('--protocol', get('PROTOCOL'));
   let server;
   if (url) {
     server = ['--url', url];

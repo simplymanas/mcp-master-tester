@@ -5,9 +5,7 @@
 //   unmarked       one healthy tool with no annotations
 //   mislabelled    a healthy tool, plus two that claim to be read-only but whose name or annotations say otherwise
 //   unstructured   one tool that declares an outputSchema but answers with text only
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ListToolsRequestSchema, CallToolRequestSchema, McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { serve, rpcError } from './legacy-mcp.js';
 
 const mode = process.argv[2];
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
@@ -43,7 +41,7 @@ const healthy = [
 
 const broken = [
   { name: 'get_report', description: 'Returns a report.', inputSchema: noArgs, outputSchema: weatherOut, annotations: readOnly, run: () => ({ ...text('report'), structuredContent: { city: 'Pune', celsius: 'warm' } }) },
-  { name: 'get_stats', description: 'Returns statistics.', inputSchema: noArgs, annotations: readOnly, run: () => { throw new McpError(ErrorCode.InternalError, 'TypeError: stats is undefined'); } },
+  { name: 'get_stats', description: 'Returns statistics.', inputSchema: noArgs, annotations: readOnly, run: () => { throw rpcError(-32603, 'TypeError: stats is undefined'); } },
   { name: 'slow_query', description: 'Never answers.', inputSchema: noArgs, annotations: readOnly, run: () => new Promise(() => {}) },
 ];
 
@@ -64,11 +62,11 @@ const tools = mode === 'unstructured' ? [{ name: 'get_summary', description: 'Re
   : mode === 'mislabelled' ? [healthy[0], ...mislabelled]
   : healthy;
 
-const server = new Server({ name: 'smoke-fixture', version: '0.0.1' }, { capabilities: { tools: {} } });
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map(({ run, ...definition }) => definition) }));
-server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  const tool = tools.find((t) => t.name === req.params.name);
-  if (!tool) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${req.params.name}`);
-  return tool.run(req.params.arguments ?? {});
+serve({ name: 'smoke-fixture', version: '0.0.1' }, {
+  'tools/list': () => ({ tools: tools.map(({ run, ...definition }) => definition) }),
+  'tools/call': ({ name, arguments: args }) => {
+    const tool = tools.find((t) => t.name === name);
+    if (!tool) throw rpcError(-32602, `Unknown tool: ${name}`);
+    return tool.run(args ?? {});
+  },
 });
-await server.connect(new StdioServerTransport());

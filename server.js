@@ -8,18 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import {
-  ElicitRequestSchema,
-  LoggingMessageNotificationSchema,
-  ToolListChangedNotificationSchema,
-  ResourceListChangedNotificationSchema,
-  PromptListChangedNotificationSchema,
-  CallToolResultSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
+import { protocolOptions } from './public/protocol.js';
 
 // Report our real version to servers in the initialize handshake (clientInfo).
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -27,6 +19,8 @@ const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.ur
 const PORT = Number(process.env.PORT ?? 6280);
 const HOST = '127.0.0.1'; // local only: this process can spawn commands
 const sessions = new Map();
+const LOG_LEVEL_KEY = 'io.modelcontextprotocol/logLevel';
+const outputValidators = new AjvJsonSchemaValidator();
 
 // ---------- session ----------
 
@@ -38,6 +32,12 @@ class Session {
     this.backlog = [];
     this.pendingElicitations = new Map();
     this.stderrTail = [];
+    this.tools = new Map(); // name → definition, from the latest tools/list, to check call results with
+    this.logLevel = undefined; // 2026-07-28: sent with each request instead of logging/setLevel
+  }
+
+  get modern() {
+    return this.client?.getProtocolEra() === 'modern';
   }
 
   emit(event) {
@@ -96,9 +96,16 @@ class Session {
   }
 
   async connect() {
+    let versions;
+    try { versions = protocolOptions(this.config.protocol ?? 'auto'); } catch (err) { throw httpError(400, err.message.replace('--protocol', 'protocol')); }
     this.client = new Client(
       { name: 'mcp-master-tester', version: VERSION },
-      { capabilities: { elicitation: {} } },
+      {
+        capabilities: { elicitation: {} },
+        ...versions,
+        // A tester shows what the server sends now, so lists are never served from the SDK's cache.
+        defaultCacheTtlMs: 0,
+      },
     );
     this.registerHandlers();
     this.transport = this.buildTransport();
@@ -106,17 +113,36 @@ class Session {
     this.client.onclose = () => this.emit({ type: 'closed' });
     this.client.onerror = (err) => this.emit({ type: 'error', message: err.message });
     await this.client.connect(this.transport);
+    await this.listen();
+  }
+
+  // 2026-07-28 servers send list changes only on a subscriptions/listen stream the client opens.
+  // Earlier versions send them unasked, to the same handlers.
+  async listen() {
+    const caps = this.client.getServerCapabilities() ?? {};
+    const filter = {
+      ...(caps.tools?.listChanged && { toolsListChanged: true }),
+      ...(caps.resources?.listChanged && { resourcesListChanged: true }),
+      ...(caps.prompts?.listChanged && { promptsListChanged: true }),
+    };
+    if (!this.modern || !Object.keys(filter).length) return;
+    try {
+      this.subscription = await this.client.listen(filter);
+    } catch (err) {
+      this.emit({ type: 'error', message: `Could not subscribe to list changes: ${err.message}` });
+    }
   }
 
   registerHandlers() {
     const c = this.client;
-    c.setNotificationHandler(LoggingMessageNotificationSchema, (n) => this.emit({ type: 'log', params: n.params }));
-    c.setNotificationHandler(ToolListChangedNotificationSchema, () => this.emit({ type: 'list_changed', kind: 'tools' }));
-    c.setNotificationHandler(ResourceListChangedNotificationSchema, () => this.emit({ type: 'list_changed', kind: 'resources' }));
-    c.setNotificationHandler(PromptListChangedNotificationSchema, () => this.emit({ type: 'list_changed', kind: 'prompts' }));
+    c.setNotificationHandler('notifications/message', (n) => this.emit({ type: 'log', params: n.params }));
+    c.setNotificationHandler('notifications/tools/list_changed', () => this.emit({ type: 'list_changed', kind: 'tools' }));
+    c.setNotificationHandler('notifications/resources/list_changed', () => this.emit({ type: 'list_changed', kind: 'resources' }));
+    c.setNotificationHandler('notifications/prompts/list_changed', () => this.emit({ type: 'list_changed', kind: 'prompts' }));
 
     // Server asks the user for input (API keys, confirmations, ...): forward to the UI and wait.
-    c.setRequestHandler(ElicitRequestSchema, (req) => {
+    // On 2026-07-28 the SDK gets these from an input_required result and retries the call with the answer.
+    c.setRequestHandler('elicitation/create', (req) => {
       if (this.subscribers.size === 0) throw new Error('No UI attached to answer elicitation');
       const reqId = randomUUID();
       this.emit({ type: 'elicit', reqId, params: req.params });
@@ -130,12 +156,24 @@ class Session {
       serverInfo: this.client.getServerVersion(),
       capabilities: this.client.getServerCapabilities(),
       instructions: this.client.getInstructions(),
-      protocolVersion: this.transport.protocolVersion ?? null,
+      protocolVersion: this.client.getNegotiatedProtocolVersion() ?? null,
       pid: this.transport.pid ?? null,
     };
   }
 
+  // _meta for a request: on 2026-07-28 the log level chosen in the UI travels with each request.
+  meta() {
+    return this.modern && this.logLevel ? { _meta: { [LOG_LEVEL_KEY]: this.logLevel } } : {};
+  }
+
+  async setLogLevel(level) {
+    if (!this.modern) return this.client.setLoggingLevel(level);
+    this.logLevel = level;
+    return {};
+  }
+
   async close() {
+    await this.subscription?.close().catch(() => {});
     await this.client?.close(); // emits 'closed' to subscribers while they are still open
     for (const res of this.subscribers) res.end();
     this.subscribers.clear();
@@ -149,7 +187,7 @@ function httpError(status, message, extra = {}) {
 }
 
 function isAuthError(err) {
-  return err?.code === 401 || /\b401\b|unauthori[sz]ed/i.test(err?.message ?? '');
+  return err?.code === 401 || err?.data?.status === 401 || /\b401\b|unauthori[sz]ed/i.test(err?.message ?? '');
 }
 
 function getSession(req) {
@@ -270,18 +308,45 @@ app.post('/api/sessions/:id/elicit/:reqId', route(async (req) => {
   return { answered: true };
 }));
 
-app.post('/api/sessions/:id/ping', route((req) => getSession(req).client.ping()));
-app.post('/api/sessions/:id/tools/list', route((req) => getSession(req).client.listTools(req.body?.cursor ? { cursor: req.body.cursor } : undefined)));
-app.post('/api/sessions/:id/tools/call', route((req) =>
-  callToolChecked(getSession(req).client, { name: req.body.name, arguments: req.body.arguments ?? {} }, callOpts(req))));
+// Lists always come from the server, never the SDK's cache (2026-07-28 servers say how long one keeps).
+const FRESH = { cacheMode: 'bypass' };
+const page = (req) => (req.body?.cursor ? { cursor: req.body.cursor } : undefined);
+
+// 2026-07-28 has no ping. Asking the server what it supports is the nearest thing that every server answers.
+app.post('/api/sessions/:id/ping', route(async (req) => {
+  const s = getSession(req);
+  if (!s.modern) return s.client.ping();
+  await s.client.discover();
+  return {};
+}));
+app.post('/api/sessions/:id/tools/list', route(async (req) => {
+  const s = getSession(req);
+  const result = await s.client.listTools(page(req), FRESH);
+  if (!req.body?.cursor) s.tools.clear();
+  for (const tool of result.tools ?? []) s.tools.set(tool.name, tool);
+  return result;
+}));
+app.post('/api/sessions/:id/tools/call', route((req) => {
+  const s = getSession(req);
+  return callToolChecked(s, { name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta() }, callOpts(req));
+}));
 
 // The SDK's callTool checks structuredContent against the tool's outputSchema, but throws when it
-// doesn't fit, and the result is lost. Run the same check here and return the result with the error
-// next to it ("outputSchemaError", same text as the SDK's), so the page can show which field is wrong.
-async function callToolChecked(client, params, options) {
-  const validate = typeof client.getToolOutputValidator === 'function' ? client.getToolOutputValidator(params.name) : undefined;
-  if (!validate || client.isToolTaskRequired?.(params.name)) return client.callTool(params, undefined, options);
-  const result = await client.request({ method: 'tools/call', params }, CallToolResultSchema, options);
+// doesn't fit, and the result is lost. So the SDK gets the definition without its outputSchema (it
+// still needs the rest, for the headers a 2026-07-28 server asks for), the same check runs here, and
+// the result comes back with the error next to it ("outputSchemaError", same text as the SDK's), so
+// the page can show which field is wrong.
+async function callToolChecked(session, params, options) {
+  const tool = session.tools.get(params.name);
+  if (!tool?.outputSchema) return session.client.callTool(params, { ...options, ...(tool && { toolDefinition: tool }) });
+  let validate;
+  try {
+    validate = outputValidators.getValidator(tool.outputSchema);
+  } catch (err) {
+    throw httpError(400, `Tool '${params.name}' has an invalid outputSchema: ${err.message}`);
+  }
+  const { outputSchema, ...rest } = tool;
+  const result = await session.client.callTool(params, { ...options, toolDefinition: rest });
   if (result.isError) return result;
   let outputSchemaError;
   if (result.structuredContent === undefined) {
@@ -292,13 +357,18 @@ async function callToolChecked(client, params, options) {
   }
   return outputSchemaError ? withFields(result, { outputSchemaError }) : result;
 }
-app.post('/api/sessions/:id/resources/list', route((req) => getSession(req).client.listResources(req.body?.cursor ? { cursor: req.body.cursor } : undefined)));
-app.post('/api/sessions/:id/resources/templates', route((req) => getSession(req).client.listResourceTemplates()));
-app.post('/api/sessions/:id/resources/read', route((req) => getSession(req).client.readResource({ uri: req.body.uri }, callOpts(req))));
-app.post('/api/sessions/:id/prompts/list', route((req) => getSession(req).client.listPrompts(req.body?.cursor ? { cursor: req.body.cursor } : undefined)));
-app.post('/api/sessions/:id/prompts/get', route((req) =>
-  getSession(req).client.getPrompt({ name: req.body.name, arguments: req.body.arguments ?? {} }, callOpts(req))));
-app.post('/api/sessions/:id/logging/level', route((req) => getSession(req).client.setLoggingLevel(req.body.level)));
+app.post('/api/sessions/:id/resources/list', route((req) => getSession(req).client.listResources(page(req), FRESH)));
+app.post('/api/sessions/:id/resources/templates', route((req) => getSession(req).client.listResourceTemplates(undefined, FRESH)));
+app.post('/api/sessions/:id/resources/read', route((req) => {
+  const s = getSession(req);
+  return s.client.readResource({ uri: req.body.uri, ...s.meta() }, { ...callOpts(req), ...FRESH });
+}));
+app.post('/api/sessions/:id/prompts/list', route((req) => getSession(req).client.listPrompts(page(req), FRESH)));
+app.post('/api/sessions/:id/prompts/get', route((req) => {
+  const s = getSession(req);
+  return s.client.getPrompt({ name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta() }, callOpts(req));
+}));
+app.post('/api/sessions/:id/logging/level', route((req) => getSession(req).setLogLevel(req.body.level)));
 
 // Express passes a listen failure to this callback, so check it: otherwise a second instance on a busy
 // port prints the URL, exits quietly, and leaves you looking at the instance that was already running.
