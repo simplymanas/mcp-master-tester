@@ -4,6 +4,10 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Session stats in the web UI.** A new **Stats** tab shows how the session used the tools, from the traffic the protocol log already sees: calls, failures and request-to-response time per tool (median and 95th percentile), the tokens each tool's results add to the context (on average and at most) next to what the tool definitions cost on every request, the tools never called and what their definitions cost, and every request by method. On 2026-07-28 connections, a round where the server asks for input first is counted apart from the finished call. The tab's count is the number of tool calls, red when one failed. Nothing is stored or sent anywhere; **Reset** starts counting again.
+
 ## [1.14.0] - 2026-12-05
 
 ### Added

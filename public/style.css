@@ -130,6 +130,13 @@ code, pre { font-family: var(--mono); }
 /* Lint report: the tool list's size, largest tools and parameters, one line each. */
 .size-lines { list-style: none; padding: 0; margin: 8px 0 10px; font: 12px var(--mono, monospace); color: var(--text); }
 .size-lines li { margin: 2px 0; overflow-wrap: anywhere; }
+.stat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 10px 0 14px; }
+.stat { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.stat strong { font: 700 18px var(--mono); }
+.stat .hint { margin: 0; }
+.grid .num, .grid th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+button.link { background: none; border: 0; padding: 0; font: 12px var(--mono); color: var(--accent); cursor: pointer; text-align: left; }
+button.badge.link { cursor: pointer; }
 .badge { font: 10px var(--mono); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; color: var(--muted); }
 .badge.ok { color: var(--ok); border-color: var(--ok); } .badge.err { color: var(--err); border-color: var(--err); }
 .badge.warn { color: var(--warn); border-color: var(--warn); } .badge.info { color: var(--info); border-color: var(--info); }
