@@ -12,4 +12,5 @@ COPY cli.js server.js ./
 COPY public ./public
 
 USER node
-ENTRYPOINT ["node", "cli.js"]
+# An absolute path, so `docker run -w <folder>` can run the checks in a mounted folder.
+ENTRYPOINT ["node", "/app/cli.js"]

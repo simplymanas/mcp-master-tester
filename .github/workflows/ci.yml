@@ -85,3 +85,10 @@ jobs:
           docker run --rm
           -v "$PWD/test/fixtures:/app/fixtures:ro"
           mcp-master-tester lint --fail-on error -- node /app/fixtures/smoke-server.js
+      # As the README shows: run in the mounted folder with -w, where diff finds the lockfile.
+      - name: Diff a server in its own folder inside the image
+        run: >
+          docker run --rm
+          -v "$PWD/test/fixtures:/app/fixtures:ro"
+          -w /app/fixtures
+          mcp-master-tester diff --lock smoke-server.lock.json -- node smoke-server.js

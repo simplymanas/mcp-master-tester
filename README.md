@@ -155,13 +155,17 @@ Lint a remote server:
 docker run --rm mcp-master-tester lint --url https://example.com/mcp --header "Authorization: Bearer $TOKEN"
 ```
 
-Lint a local stdio server by mounting its folder into the container. The container runs it with Node 22 and the `node_modules` in that folder, so run `npm install` there first:
+Lint a local stdio server by mounting its folder into the container, and running there with `-w`:
 
 ```bash
-docker run --rm -v "$PWD:/server:ro" mcp-master-tester lint --cwd /server -- node dist/index.js
+docker run --rm -v "$PWD:/server:ro" -w /server mcp-master-tester lint -- node dist/index.js
 ```
 
-`smoke` and `diff` work the same way. `eval` is not included, because it needs the Anthropic SDK, which the image leaves out.
+The container runs the server with Node 22 on Alpine Linux and the `node_modules` in that folder, so run `npm install` there first. If the server has native add-ons and you installed on macOS or Windows, those won't load in the container: install inside it instead, or lint the server over HTTP. The image has Node only, so servers started with `uvx` or `python` need their own image.
+
+`smoke` and `diff` work the same way, and with `-w` they find `mcp-tools.lock.json` and the other files in your folder. `snapshot` writes the lockfile, so leave `:ro` off for it.
+
+Not in the image: `eval`, which needs the Anthropic or OpenAI SDK, and `--tokenizer o200k`, which needs gpt-tokenizer. Run those with `npx`.
 
 The web UI listens on `127.0.0.1` only, on purpose: it can start commands on the machine it runs on. Inside a container that address is the container's own loopback, so a published port cannot reach it, and the image is not meant to serve the UI. Run the UI on your own machine with `npx mcp-master-tester`, and keep the default host.
 
