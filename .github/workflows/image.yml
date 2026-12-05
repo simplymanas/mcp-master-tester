@@ -3,8 +3,14 @@ name: Publish image
 on:
   release:
     types: [published]
-  # Re-run by hand. Under "Use workflow from", pick the release tag, so the image tags come from it.
+  # Publish by hand, for example a release made before this workflow existed. Run it from the default
+  # branch and give the version: the image is built from that release's tag and tagged with that version.
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, without the v (for example 1.13.2). Leave empty to use the tag picked under Use workflow from.
+        required: false
+        type: string
 
 # Nothing here can write. The one job that can asks for it below.
 permissions:
@@ -19,8 +25,11 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
+      # With a version, build that release's code (its tag, such as v1.13.2). Without one, this is the
+      # code of the release (or tag) that started the run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || '' }}
           persist-credentials: false
 
       # QEMU and Buildx let one runner build the arm64 image too.
@@ -28,14 +37,15 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # 1.13.2 gives the tags 1.13.2, 1.13 and latest. A pre-release gets only its own version.
+      # A version typed in by hand gives the tags instead of the release that started the run.
       - name: Work out the tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.description=Lint, smoke-test and diff MCP servers from the command line
@@ -49,8 +59,6 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: mcp-master-tester:test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       # The same check as the docker job in ci.yml. If it fails, the job stops here and nothing is pushed.
       - name: Lint a server inside the image
@@ -75,5 +83,3 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
