@@ -25,8 +25,8 @@ const MAX_UNPACKED_BYTES = 370_000;  // the files once installed (173 kB at 1.4.
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 
-test('runtime dependencies stay at the MCP client SDK and Express', () => {
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@modelcontextprotocol/client', 'express'],
+test('the only runtime dependency is the MCP client SDK', () => {
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@modelcontextprotocol/client'],
     'A new runtime dependency needs a strong reason: explain it in the pull request and update this list.');
   assert.equal(pkg.optionalDependencies, undefined);
 });

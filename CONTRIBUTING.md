@@ -94,7 +94,7 @@ CI runs `npm test` on Node 20, 22, 24 and 26 for every pull request. Dependabot 
 
 ## Guidelines
 
-- **Keep it simple.** No build step, no frontend framework, and as few dependencies as possible. Plain JavaScript in the browser, Express on the backend.
+- **Keep it simple.** No build step, no frontend framework, and as few dependencies as possible. Plain JavaScript in the browser, Node's own `http` module on the backend.
 - **Keep it light.** `test/package.test.js` fails if a runtime dependency is added or the published package passes its size budget. If your change really needs more, raise the limit in the same pull request and explain why.
 - **One clear way to do things.** Don't add hidden fallbacks or duplicate code paths.
 - **Fail fast with clear errors.** Show the user what went wrong rather than hiding it.

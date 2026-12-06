@@ -55,8 +55,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
-    "express": "^5.2.1"
+    "@modelcontextprotocol/client": "^2.4.0"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^1.13.0",
