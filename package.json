@@ -1,7 +1,7 @@
 {
   "name": "mcp-master-tester",
-  "version": "1.14.0",
-  "description": "Debug any MCP server in a local web UI, then guard it in CI: lint with a token budget, a smoke test, a lockfile diff that catches breaking changes, tool-selection evals, a registry entry check and a 2026-07-28 spec check. MCP 2026-07-28 and 2025 versions; stdio, Streamable HTTP and SSE; a GitHub Action and a Docker image.",
+  "version": "1.15.0",
+  "description": "Debug any MCP server in a local web UI, then guard it in CI: lint with a token budget, a smoke test, a lockfile diff that catches breaking changes, tool-selection evals, a registry entry check and a 2026-07-28 spec check, with hidden instructions flagged and findings as a fix prompt for a coding agent. Record a real session to see how the tools were used. MCP 2026-07-28 and 2025 versions; stdio, Streamable HTTP and SSE; a GitHub Action and a Docker image.",
   "type": "module",
   "bin": {
     "mcp-master-tester": "cli.js"
@@ -39,7 +39,9 @@
     "server-json",
     "mcp-2026-07-28",
     "spec-compliance",
-    "docker"
+    "docker",
+    "prompt-injection",
+    "session-recording"
   ],
   "author": "@simplymanas",
   "license": "MIT",

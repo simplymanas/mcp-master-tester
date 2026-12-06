@@ -25,12 +25,14 @@ There's no build step. Edit a file and reload the browser (restart `npm start` a
 
 | File | What lives there |
 |---|---|
-| `cli.js` | Command line: starts the UI, or runs `lint`, `smoke`, `snapshot`, `diff`, `eval` or `registry`. The model API calls for `eval` live here |
+| `cli.js` | Command line: starts the UI, or runs `lint`, `smoke`, `snapshot`, `diff`, `eval`, `registry`, `spec`, `record` or `stats`. The model API calls for `eval` live here |
 | `server.js` | Backend: sessions, transports, REST API, event stream |
 | `public/app.js` | UI logic: connection form, schema forms, results, log |
 | `public/theme.js` | Light/dark theme toggle |
 | `public/forms.js` | Argument forms built from a JSON Schema, as pure functions with no DOM access |
 | `public/lint.js` | Lint rules as pure functions, with no DOM access |
+| `public/hidden.js` | Text aimed at the model: invisible characters and phrases in tool definitions and results, as pure functions. Used by lint, smoke and the web UI |
+| `public/prompt.js` | Lint findings as a prompt for a coding agent (`lint --format prompt` and the Copy as fix prompt button), as pure functions |
 | `public/smoke.js` | Smoke test logic as pure functions: what runs, what is sent, how answers are judged |
 | `record.js` | `record`: passes a client's stdio session through to the server and saves each message to a file |
 | `public/stats.js` | Session statistics as pure functions over the protocol log's events: calls, failures, timings and result tokens per tool |

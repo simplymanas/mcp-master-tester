@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
   <title>MCP Master Tester: test any MCP server</title>
-  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording. Free and open source. One npx command, two dependencies.">
+  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording. Free and open source. One npx command, one dependency.">
   <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MCP Master Tester: test any MCP server">
-  <meta property="og:description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check and a 2026-07-28 spec check.">
+  <meta property="og:description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording.">
   <meta property="og:url" content="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:image" content="https://simplymanas.github.io/mcp-master-tester/screenshot-tool.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -43,7 +43,7 @@
       </div>
       <ul class="facts">
         <li><strong>stdio</strong>, <strong>Streamable HTTP</strong> and <strong>SSE</strong></li>
-        <li><strong>2</strong> dependencies</li>
+        <li><strong>1</strong> dependency</li>
         <li>No build step</li>
         <li>MIT licence</li>
       </ul>
@@ -70,7 +70,7 @@
         <div class="card">
           <span class="tag">Lint</span>
           <h3>Check what the model sees</h3>
-          <p>Spec errors, missing descriptions, look-alike tools a model may confuse, missing safety labels, and tool lists so large they eat the context window. Set a token budget and CI fails when the list grows past it. Tools whose results go stale must say how old they are.</p>
+          <p>Spec errors, missing descriptions, look-alike tools a model may confuse, missing safety labels, and tool lists so large they eat the context window. Set a token budget and CI fails when the list grows past it. Tools whose results go stale must say how old they are. Hidden instructions are flagged, and the findings copy as a prompt for your coding agent.</p>
         </div>
         <div class="card">
           <span class="tag">Smoke test</span>
@@ -118,7 +118,7 @@
       <div class="feature">
         <div>
           <h3>Lint that knows how models fail</h3>
-          <p>Every finding links to its tool. Beyond the spec, it flags what trips models up in practice: <code>get_user</code> next to <code>getUsers</code>, a string that should be an enum, a list tool with no limit, a tool marked read-only but named <code>cancel_booking</code>.</p>
+          <p>Every finding links to its tool. Beyond the spec, it flags what trips models up in practice: <code>get_user</code> next to <code>getUsers</code>, a string that should be an enum, a list tool with no limit, a tool marked read-only but named <code>cancel_booking</code>, a description that hides a message in invisible characters or tells the model to keep something from the user.</p>
           <p><a href="guide.html#lint">How lint works</a></p>
         </div>
         <figure class="shot">
