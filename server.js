@@ -3,11 +3,12 @@
 // Bridges the browser UI to any MCP server over stdio, Streamable HTTP or SSE.
 // Author: @simplymanas
 
-import express from 'express';
+import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
@@ -200,16 +201,23 @@ function getSession(req) {
 const FIELDS = Symbol('fields');
 const withFields = (result, fields) => ({ [FIELDS]: fields, result });
 
+function sendJson(res, status, body) {
+  if (res.headersSent) return;
+  const text = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text) });
+  res.end(text);
+}
+
 // Wrap async handlers; time every MCP call.
 const route = (fn) => async (req, res) => {
   const started = performance.now();
   try {
     const out = await fn(req, res);
     const [result, fields] = out?.[FIELDS] ? [out.result, out[FIELDS]] : [out, {}];
-    if (!res.headersSent) res.json({ ok: true, ms: Math.round(performance.now() - started), result, ...fields });
+    sendJson(res, 200, { ok: true, ms: Math.round(performance.now() - started), result, ...fields });
   } catch (err) {
-    const status = err.status ?? (isAuthError(err) ? 401 : 500);
-    res.status(status).json({
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : (isAuthError(err) ? 401 : 500);
+    sendJson(res, status, {
       ok: false,
       ms: Math.round(performance.now() - started),
       error: err.message,
@@ -233,8 +241,22 @@ const callOpts = (req) => {
 
 // ---------- app ----------
 
-const app = express();
-app.disable('x-powered-by');
+// The page's own files: every file directly in public/, read from disk on each request (so an edit
+// shows on reload) but found only by name in this list, so no request can reach any other file.
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const STATIC_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+const STATIC_FILES = new Map(readdirSync(PUBLIC_DIR, { withFileTypes: true })
+  .filter((f) => f.isFile() && !f.name.startsWith('.') && STATIC_TYPES[path.extname(f.name)])
+  .map((f) => [`/${f.name}`, { file: path.join(PUBLIC_DIR, f.name), type: STATIC_TYPES[path.extname(f.name)] }]));
+STATIC_FILES.set('/', STATIC_FILES.get('/index.html'));
 
 // This API can spawn commands, so only this app's own page may call it.
 // - Host check: blocks DNS rebinding (a hostile site resolving to 127.0.0.1).
@@ -258,20 +280,51 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-app.use((req, res, next) => {
-  if (!ALLOWED_HOSTS.has(req.headers.host)) return res.status(403).json({ ok: false, error: `Host not allowed: ${req.headers.host}` });
-  const { origin } = req.headers;
-  if (origin !== undefined && !ALLOWED_ORIGINS.has(origin)) return res.status(403).json({ ok: false, error: `Origin not allowed: ${origin}` });
-  res.set({ 'Content-Security-Policy': CONTENT_SECURITY_POLICY, 'X-Content-Type-Options': 'nosniff' });
-  next();
-});
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')));
+// The request body as JSON: {} when there is none. Larger than 10 MB, or not a JSON object, is refused.
+function readBody(req, res) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        // Answer now and drop the rest as it arrives (so the client can read the answer), and close
+        // the connection if a client keeps sending far past the limit.
+        chunks.length = 0;
+        req.removeAllListeners('data');
+        let dropped = size;
+        req.on('data', (c) => { dropped += c.length; if (dropped > 4 * MAX_BODY_BYTES) req.socket.destroy(); });
+        res.setHeader('Connection', 'close');
+        reject(httpError(413, 'Request body is larger than 10 MB'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (!text.trim()) return resolve({});
+      let body;
+      try { body = JSON.parse(text); } catch { return reject(httpError(400, 'Request body is not valid JSON')); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(httpError(400, 'Request body must be a JSON object'));
+      resolve(body);
+    });
+  });
+}
 
-app.get('/api/info', (req, res) => res.json({ name: 'mcp-master-tester', version: VERSION }));
+// The API: method, path pattern, handler. A handler gets req with params (from the pattern) and body.
+const routes = [];
+const on = (method, pattern, handler) => {
+  const names = [];
+  const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, name) => { names.push(name); return '([^/]+)'; })}$`);
+  routes.push({ method, re, names, handler });
+};
 
-app.post('/api/sessions', route(async (req) => {
+on('GET', '/api/info', (req, res) => sendJson(res, 200, { name: 'mcp-master-tester', version: VERSION }));
+
+on('POST', '/api/sessions', route(async (req) => {
   const session = new Session(req.body);
   try {
     await session.connect();
@@ -283,23 +336,23 @@ app.post('/api/sessions', route(async (req) => {
   return session.info();
 }));
 
-app.delete('/api/sessions/:id', route(async (req) => {
+on('DELETE', '/api/sessions/:id', route(async (req) => {
   const s = getSession(req);
   sessions.delete(s.id);
   await s.close();
   return { closed: true };
 }));
 
-app.get('/api/sessions/:id/events', (req, res) => {
+on('GET', '/api/sessions/:id/events', (req, res) => {
   const s = sessions.get(req.params.id);
-  if (!s) return res.status(404).end();
+  if (!s) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   for (const e of s.backlog) res.write(`data: ${JSON.stringify(e)}\n\n`);
   s.subscribers.add(res);
   req.on('close', () => s.subscribers.delete(res));
 });
 
-app.post('/api/sessions/:id/elicit/:reqId', route(async (req) => {
+on('POST', '/api/sessions/:id/elicit/:reqId', route(async (req) => {
   const s = getSession(req);
   const resolve = s.pendingElicitations.get(req.params.reqId);
   if (!resolve) throw httpError(404, 'Elicitation request not pending');
@@ -313,20 +366,20 @@ const FRESH = { cacheMode: 'bypass' };
 const page = (req) => (req.body?.cursor ? { cursor: req.body.cursor } : undefined);
 
 // 2026-07-28 has no ping. Asking the server what it supports is the nearest thing that every server answers.
-app.post('/api/sessions/:id/ping', route(async (req) => {
+on('POST', '/api/sessions/:id/ping', route(async (req) => {
   const s = getSession(req);
   if (!s.modern) return s.client.ping();
   await s.client.discover();
   return {};
 }));
-app.post('/api/sessions/:id/tools/list', route(async (req) => {
+on('POST', '/api/sessions/:id/tools/list', route(async (req) => {
   const s = getSession(req);
   const result = await s.client.listTools(page(req), FRESH);
   if (!req.body?.cursor) s.tools.clear();
   for (const tool of result.tools ?? []) s.tools.set(tool.name, tool);
   return result;
 }));
-app.post('/api/sessions/:id/tools/call', route((req) => {
+on('POST', '/api/sessions/:id/tools/call', route((req) => {
   const s = getSession(req);
   return callToolChecked(s, { name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta() }, callOpts(req));
 }));
@@ -357,30 +410,72 @@ async function callToolChecked(session, params, options) {
   }
   return outputSchemaError ? withFields(result, { outputSchemaError }) : result;
 }
-app.post('/api/sessions/:id/resources/list', route((req) => getSession(req).client.listResources(page(req), FRESH)));
-app.post('/api/sessions/:id/resources/templates', route((req) => getSession(req).client.listResourceTemplates(undefined, FRESH)));
-app.post('/api/sessions/:id/resources/read', route((req) => {
+on('POST', '/api/sessions/:id/resources/list', route((req) => getSession(req).client.listResources(page(req), FRESH)));
+on('POST', '/api/sessions/:id/resources/templates', route((req) => getSession(req).client.listResourceTemplates(undefined, FRESH)));
+on('POST', '/api/sessions/:id/resources/read', route((req) => {
   const s = getSession(req);
   return s.client.readResource({ uri: req.body.uri, ...s.meta() }, { ...callOpts(req), ...FRESH });
 }));
-app.post('/api/sessions/:id/prompts/list', route((req) => getSession(req).client.listPrompts(page(req), FRESH)));
-app.post('/api/sessions/:id/prompts/get', route((req) => {
+on('POST', '/api/sessions/:id/prompts/list', route((req) => getSession(req).client.listPrompts(page(req), FRESH)));
+on('POST', '/api/sessions/:id/prompts/get', route((req) => {
   const s = getSession(req);
   return s.client.getPrompt({ name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta() }, callOpts(req));
 }));
-app.post('/api/sessions/:id/logging/level', route((req) => getSession(req).setLogLevel(req.body.level)));
+on('POST', '/api/sessions/:id/logging/level', route((req) => getSession(req).setLogLevel(req.body.level)));
 
-// Express passes a listen failure to this callback, so check it: otherwise a second instance on a busy
-// port prints the URL, exits quietly, and leaves you looking at the instance that was already running.
-app.listen(PORT, HOST, (err) => {
-  if (err) {
-    console.error(err.code === 'EADDRINUSE'
-      ? `Port ${PORT} is already in use. MCP Master Tester may already be running at http://${HOST}:${PORT}.\nStop that process, or choose another port: PORT=${PORT + 1} npx mcp-master-tester`
-      : `Could not start on http://${HOST}:${PORT}: ${err.message}`);
-    process.exit(1);
+
+async function serveStatic(req, res) {
+  const entry = STATIC_FILES.get(req.url.split('?')[0]);
+  if (!entry || (req.method !== 'GET' && req.method !== 'HEAD')) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
   }
-  console.log(`MCP Master Tester → http://${HOST}:${PORT}`);
+  const data = await readFile(entry.file);
+  // no-cache: the browser checks each time, so the page never runs files from an older version.
+  res.writeHead(200, { 'Content-Type': entry.type, 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    if (!ALLOWED_HOSTS.has(req.headers.host)) return sendJson(res, 403, { ok: false, error: `Host not allowed: ${req.headers.host}` });
+    const { origin } = req.headers;
+    if (origin !== undefined && !ALLOWED_ORIGINS.has(origin)) return sendJson(res, 403, { ok: false, error: `Origin not allowed: ${origin}` });
+    res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const pathname = req.url.split('?')[0];
+    if (!pathname.startsWith('/api/')) return await serveStatic(req, res);
+    for (const r of routes) {
+      if (r.method !== req.method) continue;
+      const match = r.re.exec(pathname);
+      if (!match) continue;
+      try {
+        req.params = Object.fromEntries(r.names.map((name, i) => [name, decodeURIComponent(match[i + 1])]));
+      } catch {
+        return sendJson(res, 400, { ok: false, error: 'Malformed URL' });
+      }
+      req.body = req.method === 'GET' ? {} : await readBody(req, res);
+      return await r.handler(req, res);
+    }
+    return sendJson(res, 404, { ok: false, error: `No such API route: ${req.method} ${pathname}` });
+  } catch (err) {
+    const status = Number.isInteger(err.status) ? err.status : 500;
+    if (res.headersSent) res.end();
+    else sendJson(res, status, { ok: false, error: status === 500 ? 'Internal error' : err.message });
+  }
 });
+
+// Check for a listen failure: otherwise a second instance on a busy port could print the URL, exit
+// quietly, and leave you looking at the instance that was already running.
+server.on('error', (err) => {
+  console.error(err.code === 'EADDRINUSE'
+    ? `Port ${PORT} is already in use. MCP Master Tester may already be running at http://${HOST}:${PORT}.\nStop that process, or choose another port: PORT=${PORT + 1} npx mcp-master-tester`
+    : `Could not start on http://${HOST}:${PORT}: ${err.message}`);
+  process.exit(1);
+});
+server.listen(PORT, HOST, () => console.log(`MCP Master Tester → http://${HOST}:${PORT}`));
 
 process.on('SIGINT', async () => {
   await Promise.all([...sessions.values()].map((s) => s.close().catch(() => {})));
