@@ -104,22 +104,22 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - **Open a recording** shows a session saved by [`record`](#record-a-real-session) the same way, read in the browser only
 - **Breaking changes:** a [lockfile](#breaking-changes) of your tools, and `diff` in CI to flag what would break callers.
 - **Profiles:** saved in your browser. Secrets are never stored, so the app asks for them when you connect. **Import** turns the `mcpServers` JSON from Claude Desktop, Cursor or VS Code into profiles, leaving out secret values.
-- **No build step:** Express on the backend and plain JavaScript in the browser. Light and dark themes follow your system setting, or pick one with the button at the top right; the choice is remembered. The ⓘ button next to it shows the version and project links, and the layout works on phone-sized screens.
+- **No build step:** Node's own `http` module on the backend and plain JavaScript in the browser. Light and dark themes follow your system setting, or pick one with the button at the top right; the choice is remembered. The ⓘ button next to it shows the version and project links, and the layout works on phone-sized screens.
 
 ## Lightweight
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.13.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.15.0 | MCP Inspector 2.15.0 |
 |---|---|---|
-| Runtime dependencies | 2 | 22 |
-| Packages installed | 96 | 121 |
-| Size on disk after install | 27 MB | 100 MB |
-| The package itself, unpacked | 286 kB | 6.6 MB |
+| Runtime dependencies | 1 | 22 |
+| Packages installed | 14 | 121 |
+| Size on disk after install | 18 MB | 100 MB |
+| The package itself, unpacked | 367 kB | 6.6 MB |
 
-Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-03, MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
+Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-06 (from the 1.15.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **Two dependencies:** the official MCP SDK and Express. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 27 MB is the SDK's own dependency tree; this project's code is an 88 kB download.
+- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 113 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -658,7 +658,7 @@ On stdio, the `server/discover` question goes to a short-lived second copy of th
 ## How it works
 
 ```
-Browser UI ──REST──▶ Express backend ──MCP──▶ your server (stdio | Streamable HTTP | SSE)
+Browser UI ──REST──▶ Node backend ──MCP──▶ your server (stdio | Streamable HTTP | SSE)
            ◀──SSE───  (one MCP Client per session; streams RPC frames, stderr, logs, elicitations)
 ```
 

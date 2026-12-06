@@ -26,14 +26,14 @@ const MAX_UNPACKED_BYTES = 395_000;  // the files once installed (173 kB at 1.4.
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 
-test('runtime dependencies stay at the MCP client SDK and Express', () => {
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@modelcontextprotocol/client', 'express'],
+test('the only runtime dependency is the MCP client SDK', () => {
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@modelcontextprotocol/client'],
     'A new runtime dependency needs a strong reason: explain it in the pull request and update this list.');
   assert.equal(pkg.optionalDependencies, undefined);
 });
 
 // eval calls the Anthropic API through its SDK. It is an optional peer: npm doesn't install it, so
-// everyone who never runs eval still gets two dependencies. cli.js loads it only inside eval.
+// everyone who never runs eval still gets one dependency. cli.js loads it only inside eval.
 test('the only peer dependencies are the Anthropic SDK, gpt-tokenizer and openai, all optional', () => {
   assert.deepEqual(Object.keys(pkg.peerDependencies ?? {}), ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']);
   const cli = readFileSync(path.join(root, 'cli.js'), 'utf8');
