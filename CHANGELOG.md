@@ -4,6 +4,8 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-06
+
 ### Added
 
 - **`lint --format prompt`: the findings as a prompt for a coding agent.** It groups the findings by tool, errors first, shows each tool's definition as the server sent it so the agent can find the code that builds it, asks it not to rename tools, and ends with the lint command that checks again, with the same options. Header values and environment variables are left out of that command, because they often hold tokens. Info findings are included with `--show-info`. The definitions are marked as data to fix, not instructions to follow, and every invisible or control character in them is written as a `\u` escape, so a hidden message can't reach the agent unseen. The web UI's Lint tab has the same prompt on a **Copy as fix prompt** button, with all findings, including those from calls made in the page. See "Hand the findings to a coding agent" in the README.
@@ -326,7 +328,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...v1.14.0
 [1.13.2]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.0...v1.13.1

@@ -354,7 +354,7 @@ Tokens: 14,670 in, 930 out.</code></pre>
         <li><code>--pass-rate &lt;percent&gt;</code>: pass when at least this share of cases pass (default 100). Models vary a little between runs, so a large suite may want 90.</li>
         <li><code>--fail-on fail|never</code> and <code>--format text|json|github</code>, as for the other commands. A bad key or model stops the run with exit code 2.</li>
       </ul>
-      <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so everything else keeps two dependencies. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
+      <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so everything else keeps one dependency. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
       <h3 id="evals-compare">Compare models</h3>
       <p>A pair of look-alike tools can trip one model and not another. Give <code>--model</code> more than once, and each case runs on each model; prefix OpenAI models with <code>openai:</code>. The report gives each model's pass rate, then lists the cases where they differ and what each model called.</p>
       <pre><code>npx -p mcp-master-tester -p @anthropic-ai/sdk -p openai mcp-master-tester eval \
@@ -463,7 +463,7 @@ jobs:
           </tbody>
         </table>
       </div>
-      <p>The outputs <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>eval</code>, <code>registry</code> and <code>spec</code> are <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>. <code>@v1</code> follows the latest 1.x release; use <code>@v1.14.0</code> or a commit SHA to stay on one version.</p>
+      <p>The outputs <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>eval</code>, <code>registry</code> and <code>spec</code> are <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>. <code>@v1</code> follows the latest 1.x release; use <code>@v1.15.0</code> or a commit SHA to stay on one version.</p>
       <p>On another CI system, or to control every flag, run the commands directly. With <code>--format github</code>, findings still show as annotations on GitHub. Add <code>--tool</code> for each tool if the server in CI holds anything you care about.</p>
       <pre><code>- run: npm ci &amp;&amp; npm run build
 - run: npx -y mcp-master-tester lint --format github --fail-on warn -- node dist/index.js
@@ -472,7 +472,7 @@ jobs:
       <p>Each release is also published as a container image, <code>ghcr.io/simplymanas/mcp-master-tester</code>, for <code>linux/amd64</code> and <code>linux/arm64</code>. It runs <code>lint</code>, <code>smoke</code>, <code>diff</code>, <code>registry</code> and <code>spec</code>. Lint a remote server, or a local one by mounting its folder and running there with <code>-w</code>:</p>
       <pre><code>docker run --rm ghcr.io/simplymanas/mcp-master-tester lint --url https://example.com/mcp
 docker run --rm -v "$PWD:/server:ro" -w /server ghcr.io/simplymanas/mcp-master-tester lint -- node dist/index.js</code></pre>
-      <p><code>latest</code> is the newest release; a tag such as <code>:1.14</code> or <code>:1.14.0</code> stays on one version. The container runs the server with Node 22 on Alpine Linux, so run <code>npm install</code> in the folder first, and servers started with <code>uvx</code> or <code>python</code> need their own image. <code>eval</code> and <code>--tokenizer o200k</code> aren't in the image; run those with <code>npx</code>. The web UI isn't served from the image: run it on your own machine.</p>
+      <p><code>latest</code> is the newest release; a tag such as <code>:1.15</code> or <code>:1.15.0</code> stays on one version. The container runs the server with Node 22 on Alpine Linux, so run <code>npm install</code> in the folder first, and servers started with <code>uvx</code> or <code>python</code> need their own image. <code>eval</code> and <code>--tokenizer o200k</code> aren't in the image; run those with <code>npx</code>. The web UI isn't served from the image: run it on your own machine.</p>
     </section>
 
     <section id="security">

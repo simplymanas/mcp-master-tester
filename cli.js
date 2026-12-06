@@ -601,7 +601,7 @@ const SDK_INSTALL = 'eval needs the Anthropic SDK, which is not installed with M
   + '  npx -p mcp-master-tester -p @anthropic-ai/sdk mcp-master-tester eval ...\n'
   + 'or add it to your project: npm install --save-dev @anthropic-ai/sdk';
 
-// The SDK is an optional peer dependency: only eval needs it, so everything else stays at two dependencies.
+// The SDK is an optional peer dependency: only eval needs it, so everything else stays at one dependency.
 async function loadAnthropic() {
   try {
     return (await import('@anthropic-ai/sdk')).default;

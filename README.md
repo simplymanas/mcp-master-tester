@@ -19,7 +19,7 @@ Point it at a server, either a local command over stdio or a remote URL over Str
 
 **[Website and docs](https://simplymanas.github.io/mcp-master-tester/)** · **[Tutorial](https://medium.com/simplymanas/testing-any-mcp-server-step-by-step-with-mcp-master-tester-5b5cf4c0cc35)** · **[Video](https://www.youtube.com/watch?v=XXQ25jPZsh0)** · **[Monthly scorecard: what popular MCP servers send on every request](https://simplymanas.github.io/mcp-master-tester/scorecard.html)** · **[How it works](https://simplymanas.github.io/mcp-master-tester/how-it-works.html)**
 
-**New in 1.13:** `registry` checks a server.json and the command it gives clients, [before you publish](#check-your-registry-entry); `lint --time-sensitive` makes tools whose results go stale say how old they are; and `eval` compares models, including OpenAI's or a local one, with other servers' tools added as distractors. 1.11 and 1.10 added the [token budget](#token-budget), counted with OpenAI's tokenizer if you like, 1.9 [tool-selection evals](#tool-selection-evals), 1.8 [catching breaking changes](#breaking-changes) with a lockfile, and 1.6 the [GitHub Action](#github-action). Earlier changes are in the [CHANGELOG](CHANGELOG.md).
+**New in 1.15:** lint flags [text aimed at the model](#features) that a person reviewing a tool wouldn't see, such as a message in invisible characters or "don't tell the user"; `lint --format prompt` hands the findings to [a coding agent](#hand-the-findings-to-a-coding-agent) to fix; `record` and the Stats tab show [how a real session used the tools](#record-a-real-session); and the install is down to one dependency and 14 packages. 1.14 added MCP 2026-07-28 and the [`spec` check](#check-the-2026-07-28-rules), 1.13 the [registry entry check](#check-your-registry-entry), 1.11 and 1.10 added the [token budget](#token-budget), counted with OpenAI's tokenizer if you like, 1.9 [tool-selection evals](#tool-selection-evals), 1.8 [catching breaking changes](#breaking-changes) with a lockfile, and 1.6 the [GitHub Action](#github-action). Earlier changes are in the [CHANGELOG](CHANGELOG.md).
 
 Open source and looking for collaborators: see [Contributing](#contributing), first-timers welcome. If it's useful to you, a [star on GitHub](https://github.com/simplymanas/mcp-master-tester) helps other people find it.
 
@@ -116,11 +116,11 @@ Staying small is a goal of this project, and the test suite enforces it.
 | Runtime dependencies | 1 | 22 |
 | Packages installed | 14 | 121 |
 | Size on disk after install | 18 MB | 100 MB |
-| The package itself, unpacked | 367 kB | 6.6 MB |
+| The package itself, unpacked | 392 kB | 6.6 MB |
 
 Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-06 (from the 1.15.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 113 kB download.
+- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 122 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -172,7 +172,7 @@ Lint a local stdio server by mounting its folder into the container, and running
 docker run --rm -v "$PWD:/server:ro" -w /server ghcr.io/simplymanas/mcp-master-tester lint -- node dist/index.js
 ```
 
-`latest` is the newest release. To stay on one version, add a tag: `ghcr.io/simplymanas/mcp-master-tester:1.14` follows the 1.14 releases, and `:1.14.0` never changes. The image is built for `linux/amd64` and `linux/arm64`, so it also runs on Apple Silicon.
+`latest` is the newest release. To stay on one version, add a tag: `ghcr.io/simplymanas/mcp-master-tester:1.15` follows the 1.15 releases, and `:1.15.0` never changes. The image is built for `linux/amd64` and `linux/arm64`, so it also runs on Apple Silicon.
 
 The container runs the server with Node 22 on Alpine Linux and the `node_modules` in that folder, so run `npm install` there first. If the server has native add-ons and you installed on macOS or Windows, those won't load in the container: install inside it instead, or lint the server over HTTP. The image has Node only, so servers started with `uvx` or `python` need their own image.
 
@@ -250,7 +250,7 @@ The outputs `lint`, `smoke`, `diff`, `eval`, `registry` and `spec` are `passed`,
 
 By default the smoke test only calls tools marked read-only, with made-up arguments. If the server in CI holds anything you care about, list the tools to run in `tools`.
 
-`@v1` follows the latest 1.x release. To stay on one version, use `@v1.14.0` or a commit SHA.
+`@v1` follows the latest 1.x release. To stay on one version, use `@v1.15.0` or a commit SHA.
 
 ## Lint in CI
 
@@ -466,7 +466,7 @@ Each case is one request to the Anthropic API, with your server's real tool list
 
 - `--model` picks the model (default `claude-opus-5-5`, or `"model"` in the cases file); `--effort` sets its effort.
 - Models vary a little between runs, so `--pass-rate 90` passes when 90% of cases do. `--fail-on never` only reports.
-- The Anthropic SDK is installed only for `eval`, so everything else keeps two dependencies: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
+- The Anthropic SDK is installed only for `eval`, so everything else keeps one dependency: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
 
 ### Compare models, and add other servers' tools
 
