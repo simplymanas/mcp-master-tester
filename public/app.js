@@ -2,6 +2,7 @@
 // Author: @simplymanas
 
 import { lintTools, resultChars, unhelpfulError, wrapsTextOnly, readOnlyDoubt, outputSchemaProblems, lintMarkdown, toolListSize, sizeLines, BIG_RESULT_CHARS, approxTokens } from './lint.js';
+import { scanResult } from './hidden.js';
 import { esc, SECRET_RE, formFields } from './forms.js';
 import { planSmoke, runSmoke, countSmoke } from './smoke.js';
 import { profilesFromConfig } from './config-import.js';
@@ -30,6 +31,7 @@ const state = {
   history: {},            // itemKey -> [{args, ok, ms, ts}]
   bigResults: {},         // tool name -> largest oversized result seen this session (chars), for lint
   badErrors: {},          // tool name -> text of an isError result with no useful message, for lint
+  hiddenInResults: {},    // tool name -> what a result said to the model that a person wouldn't see (hidden.js), for lint
   pending: new Map(),     // rpc correlation for latency
   stats: newStats(),      // what this session's traffic says about tool use (Stats tab)
   recording: null,        // a recording opened in the Stats tab: { name, rec }, read in the browser only
@@ -210,7 +212,7 @@ async function disconnect() {
   state.events?.close();
   state.events = null;
   if (s) await api(`/sessions/${s.id}`, undefined, 'DELETE').catch(() => {});
-  Object.assign(state, { tools: [], resources: [], templates: [], prompts: [], lint: [], smoke: newSmoke(state.smoke), selected: null, results: {}, history: {}, bigResults: {}, badErrors: {} });
+  Object.assign(state, { tools: [], resources: [], templates: [], prompts: [], lint: [], smoke: newSmoke(state.smoke), selected: null, results: {}, history: {}, bigResults: {}, badErrors: {}, hiddenInResults: {} });
   setStatus('disconnected');
   render();
 }
@@ -654,6 +656,8 @@ function resultHtml(key) {
     if (!r.outputSchemaError && tool?.outputSchema && res.structuredContent === undefined && !res.isError) warnings.push('<span class="badge warn">outputSchema declared but no structuredContent</span>');
     const chars = resultChars(res);
     if (unhelpfulError(res) !== null) warnings.push('<span class="badge warn" title="A model can\'t recover from this: say what went wrong and how to fix the call.">error message not actionable</span>');
+    const [hidden] = scanResult(res);
+    if (hidden) warnings.push(`<span class="badge warn" title="The result ${esc(hidden.msg)}">text aimed at the model</span>`);
     if (chars > BIG_RESULT_CHARS) warnings.push(`<span class="badge warn" title="${chars.toLocaleString()} characters. Large results crowd out the client's context window.">~${approxTokens(chars)} tokens: very large</span>`);
     const main = res.isError ? ['err', 'tool error (isError)']
       : r.outputSchemaError ? ['err', res.structuredContent === undefined ? 'no structuredContent for its outputSchema' : 'breaks its outputSchema']
@@ -784,7 +788,7 @@ function statsBody() {
 
 // ---------------------------------------------------------------- lint
 
-const lintServer = () => lintTools(state.tools, { bigResults: state.bigResults, badErrors: state.badErrors });
+const lintServer = () => lintTools(state.tools, { bigResults: state.bigResults, badErrors: state.badErrors, hiddenInResults: state.hiddenInResults });
 
 // Tab count: errors + warnings, coloured by the worst one, then the info findings muted ("0 · 30"),
 // so a clean count never hides that there are suggestions to read.
@@ -817,6 +821,8 @@ function noteForLint(name, result) {
   if (chars > BIG_RESULT_CHARS && chars > (state.bigResults[name] ?? 0)) state.bigResults[name] = chars;
   const vague = unhelpfulError(result);
   if (vague !== null) state.badErrors[name] = vague;
+  const [hidden] = scanResult(result);
+  if (hidden) state.hiddenInResults[name] = hidden.msg;
   state.lint = lintServer();
 }
 

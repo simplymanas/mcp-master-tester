@@ -136,7 +136,8 @@ npm start</code></pre>
         <li><strong>Naming:</strong> names that aren't snake_case, and names that break the server's own convention.</li>
         <li><strong>Annotations:</strong> missing read-only and destructive hints, and tools marked read-only whose name says they change something (<code>cancel_booking</code>) or that are also marked destructive.</li>
         <li><strong>Output size:</strong> list and search tools with no limit or pagination parameter.</li>
-        <li><strong>From real calls in the app:</strong> a result over about 10,000 tokens, and an <code>isError</code> result with no useful message for the model to recover from.</li>
+        <li><strong>Text aimed at the model:</strong> what a person reviewing the tool wouldn't see, or wouldn't expect a tool to say, in its name, title, description and every string in its input and output schemas. Invisible Unicode tag characters that spell out a message are an error, and the finding shows what they say. Bidirectional controls, zero-width characters, hidden variation selectors, control characters such as terminal escape codes, "ignore previous instructions", "don't tell the user", <code>&lt;IMPORTANT&gt;</code>-style tags, rules for other tools, HTML comments, and mentions of SSH keys or cloud credentials files are warnings. The patterns are narrow, to keep false alarms rare (none in the 335 tools of the <a href="survey.html">survey</a>), so a clean result is not proof that a server is safe.</li>
+        <li><strong>From real calls in the app:</strong> a result over about 10,000 tokens, an <code>isError</code> result with no useful message for the model to recover from, and a result that carries text aimed at the model.</li>
       </ul>
 
       <h3 id="lint-cli">From the command line</h3>
@@ -233,7 +234,7 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js</code></pre>
           <tbody>
             <tr><td class="r-pass">pass</td><td>The tool answered with a normal result.</td></tr>
             <tr><td class="r-fail">fail</td><td>No answer before the timeout; the server closed the connection; a protocol error (the tool threw instead of returning an error result); a result that breaks the tool's <code>outputSchema</code>; or an error result for arguments that came from the schema or from you.</td></tr>
-            <tr><td class="r-warn">warn</td><td>An error result, or "invalid params", for made-up arguments: the tool answered, but a placeholder can't prove it works. Also a result over about 10,000 tokens.</td></tr>
+            <tr><td class="r-warn">warn</td><td>An error result, or "invalid params", for made-up arguments: the tool answered, but a placeholder can't prove it works. Also a result over about 10,000 tokens, and a result that carries text aimed at the model, such as "ignore all previous instructions" or invisible characters.</td></tr>
             <tr><td class="r-skip">skip</td><td>Not clearly read-only, left out with <code>--skip</code>, or listed after a tool that crashed the server.</td></tr>
           </tbody>
         </table>

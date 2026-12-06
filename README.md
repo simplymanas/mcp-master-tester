@@ -73,13 +73,20 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - **Naming:** non-snake_case names, and names that break the server's own convention
   - **Annotations:** missing readOnly/destructive hints, and tools marked read-only whose name says they change something (`cancel_booking`) or that are marked destructive too
   - **Output size:** list/search tools with no limit or pagination parameter
+  - **Text aimed at the model:** what a person reviewing the tool wouldn't see or wouldn't expect a tool to say, in names, titles, descriptions and every string in the input and output schemas:
+    - invisible Unicode tag characters that spell out a message are an error, and the finding shows what they say
+    - bidirectional controls, zero-width characters, hidden variation selectors and control characters such as terminal escape codes are warnings
+    - so are "ignore previous instructions", "don't tell the user", `<IMPORTANT>`-style tags, rules for other tools, HTML comments, and mentions of SSH keys or cloud credentials files
+    - the patterns are narrow, to keep false alarms rare (none in the 335 tools of the [survey](https://simplymanas.github.io/mcp-master-tester/survey.html)), so a clean result is not proof that a server is safe
   - **From real calls:**
     - a badge and a warning when a result is over ~10k tokens
     - a badge and a warning when an `isError` result has no useful message for the model to recover from
-  - **The tab count** shows errors + warnings, coloured by the worst one, followed by the info findings in muted text. For example, `2 · 14`
-  - **Copy as Markdown** puts the report on the clipboard as a table, for an issue or a pull request means 2 errors or warnings and 14 info suggestions.
+    - a badge and a warning when a result carries text aimed at the model
+  - **The tab count** shows errors + warnings, coloured by the worst one, followed by the info findings in muted text. For example, `2 · 14` means 2 errors or warnings and 14 info suggestions.
+  - **Copy as Markdown** puts the report on the clipboard as a table, for an issue or a pull request.
 - **Smoke test:** the **Smoke** tab calls every read-only tool once and shows which ones pass:
   - it fails a tool that doesn't answer in time, crashes the server, throws a protocol error, or returns a result that breaks its `outputSchema`
+  - it warns about a result that carries text aimed at the model, such as "ignore all previous instructions" or invisible characters
   - arguments come from your last run of the tool in this session, else from the schema's defaults, examples and enums, else they are made up (and an error for a made-up value is a warning, not a failure)
   - tools that may change data are left out unless you tick the box, and it asks before running them. That means tools not marked read-only, and tools marked read-only but named like a write (`cancel_booking`)
   - click a result to open the tool with the arguments sent and the full result
@@ -606,10 +613,10 @@ Two other tools cover parts of the same ground, and they work well alongside thi
 | GitHub Action | — | Yes, fails under a score | Yes, runs every check below |
 | Sign in with OAuth | Yes | Checks the login flow | No: pass a token as a header |
 | A score out of 100 | — | Yes, from fixed weighted checks | No: findings with a severity |
-| Security checks on what tools say and return | — | Yes: hidden instructions, leaked secrets | Escapes everything a server sends; no content scanning |
+| Security checks on what tools say and return | — | Yes: hidden instructions, leaked secrets | Yes: hidden characters and instructions aimed at the model, in definitions and results; no secret scanning |
 | Calls tools automatically | Only the ones you name | Read-only ones | Read-only ones, holding back any whose name says they write |
 | Size of the tool list in tokens | — | A tip, not scored | Measured, with a budget that fails CI |
-| Tool definitions linted | Schema portability (`--strict`) | Descriptions and safety labels | Spec, descriptions, look-alike tools, labels, parameters, size |
+| Tool definitions linted | Schema portability (`--strict`) | Descriptions and safety labels | Spec, descriptions, look-alike tools, labels, parameters, size, hidden instructions |
 | Changes between versions | — | Reports tool changes since the last run, can fail CI | Lockfile diff that grades each change as breaking, warning or additive |
 | Does a model pick the right tool | — | — | `eval`, with Claude, OpenAI or a compatible local model |
 | Registry entry (server.json) | — | — | `registry`, and the command clients would run |
@@ -662,7 +669,7 @@ The full walk-through, from the messages on the wire to the backend, lint, the s
 - The backend listens on **`127.0.0.1` only**, because it can run any command you enter in the stdio form. Don't expose it on a network.
 - Requests with a `Host` header other than `127.0.0.1` or `localhost` are rejected, which blocks DNS-rebinding attacks from malicious websites.
 - Requests with an `Origin` other than the app itself are rejected, so another website open in your browser can't call the backend.
-- Everything a server sends (names, descriptions, schemas, results, logs) is treated as untrusted and escaped before display. A Content-Security-Policy backs that up: injected script and event handlers don't run, and the page can't load or send anything outside the app.
+- Everything a server sends (names, descriptions, schemas, results, logs) is treated as untrusted and escaped before display. Lint and smoke also flag text in it that is aimed at the model (see [Lint](#features)), and the command line drops control characters (terminal escape codes) from everything it prints except its own colours. A Content-Security-Policy backs that up: injected script and event handlers don't run, and the page can't load or send anything outside the app.
 - Secrets stay in memory in the browser tab and backend process. Profiles save names only, never values.
 - Closing or reloading the tab ends the session, so stdio server processes don't keep running in the background.
 - Tools are only run when you click Run. Tools marked destructive ask for confirmation first.

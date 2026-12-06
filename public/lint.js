@@ -4,6 +4,8 @@
 // Pure functions with no DOM access, so the browser (app.js) and the unit tests (test/lint.test.js)
 // share one implementation.
 
+import { scanTool } from './hidden.js';
+
 export const BIG_RESULT_CHARS = 40000;      // ≈10k tokens: one result this big crowds a client's context
 export const BIG_DESCRIPTION_CHARS = 2000;  // ≈500 tokens for a single tool description
 export const BIG_CATALOG_CHARS = 40000;     // ≈10k tokens for all tool definitions, sent on every model request
@@ -35,6 +37,8 @@ export function lintTools(tools, runtime = {}, budget = {}) {
   const seen = new Set();
 
   for (const t of tools) {
+    // Text aimed at the model that a person reviewing the tool wouldn't see or expect (hidden.js).
+    for (const h of scanTool(t)) add(h.sev, t.name, `${h.where} ${h.msg}`);
     if (seen.has(t.name)) add('error', t.name, 'duplicate tool name');
     seen.add(t.name);
     if (!/^[A-Za-z0-9_.-]{1,128}$/.test(t.name)) add('warn', t.name, 'name should match [A-Za-z0-9_.-]{1,128}');
@@ -144,6 +148,8 @@ export function lintTools(tools, runtime = {}, budget = {}) {
   // Runtime findings from calls made in this session.
   for (const [name, chars] of Object.entries(runtime.bigResults ?? {}))
     add('warn', name, `a call returned ~${approxTokens(chars)} tokens of output — cap it, paginate, or summarize (threshold ~${approxTokens(BIG_RESULT_CHARS)})`);
+  for (const [name, msg] of Object.entries(runtime.hiddenInResults ?? {}))
+    add('warn', name, `a call returned text that ${msg.replace(/^hides/, 'hid')}`);
   for (const [name, text] of Object.entries(runtime.badErrors ?? {}))
     add('warn', name, `returned isError with no useful message (${text ? `"${text}"` : 'empty'}) — say what went wrong and how to fix the call, so the model can recover`);
 
