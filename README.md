@@ -84,6 +84,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
     - a badge and a warning when a result carries text aimed at the model
   - **The tab count** shows errors + warnings, coloured by the worst one, followed by the info findings in muted text. For example, `2 · 14` means 2 errors or warnings and 14 info suggestions.
   - **Copy as Markdown** puts the report on the clipboard as a table, for an issue or a pull request.
+  - **Copy as fix prompt** puts the findings on the clipboard as instructions for a coding agent such as Claude Code, Cursor or Copilot: each finding, the tool's definition as the server sent it, and the command that checks again. See [Hand the findings to a coding agent](#hand-the-findings-to-a-coding-agent).
 - **Smoke test:** the **Smoke** tab calls every read-only tool once and shows which ones pass:
   - it fails a tool that doesn't answer in time, crashes the server, throws a protocol error, or returns a result that breaks its `outputSchema`
   - it warns about a result that carries text aimed at the model, such as "ignore all previous instructions" or invisible characters
@@ -280,7 +281,7 @@ Parameters: 6 of 31 have no description
 | Option | What it does |
 |---|---|
 | `--fail-on <level>` | Exit 1 at `error` (default), `warn` or `info` findings, or `never` |
-| `--format <format>` | `text` (default), `json`, or `github` for GitHub Actions annotations |
+| `--format <format>` | `text` (default), `json`, `github` for GitHub Actions annotations, or `prompt` for a [coding agent](#hand-the-findings-to-a-coding-agent) |
 | `--show-info` | List info findings too (they're always counted) |
 | `--max-tokens <n>`, `--max-tool-tokens <n>` | A [token budget](#token-budget) for the whole tool list, and for any one tool. Over it is an error. |
 | `--tokenizer <name>` | `estimate` (default) or `o200k`: how to count tokens for the size and the budgets. See [Token budget](#token-budget). |
@@ -299,6 +300,18 @@ Exit codes: `0` passed, `1` findings at or above `--fail-on`, `2` the server cou
 ```
 
 With `--format github`, each finding shows up as an annotation on the workflow run.
+
+### Hand the findings to a coding agent
+
+`--format prompt` prints the findings as a prompt for a coding agent such as Claude Code, Cursor or Copilot. Run it in your server's repository and paste the output in, or save it to a file:
+
+```bash
+npx mcp-master-tester lint --format prompt -- node dist/index.js > lint-fixes.md
+```
+
+The prompt groups the findings by tool, errors first, and shows each tool's definition as the server sent it, so the agent can find the code that builds it. It tells the agent not to rename tools (a rename breaks clients) and ends with the lint command that checks again, with the same options. Header values and environment variables are left out of that command, because they often hold tokens. Info findings are left out unless you add `--show-info`. The exit code is the same as with any other format. The web UI's Lint tab has the same prompt on a **Copy as fix prompt** button.
+
+The definitions come from the server, so the prompt marks them as data to fix, not instructions to follow, and writes every invisible or control character as a `\u` escape. A hidden message can't reach the agent unseen, and you can see it too. Read the prompt before you hand it over, as you would anything you paste into an agent.
 
 ### Token budget
 
@@ -389,7 +402,7 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |
 | `--timeout <ms>` | How long each tool may take (default 30000) |
 
-`--format`, `--env`, `--cwd`, `--url`, `--sse`, `--header` and `--protocol` work as they do for `lint`, and so do the exit codes. A misspelt tool name in `--tool`, `--skip` or the `--args` file is an error (exit 2), so a renamed tool can't quietly drop out of the test.
+`--format`, `--env`, `--cwd`, `--url`, `--sse`, `--header` and `--protocol` work as they do for `lint` (except `--format prompt`, which only `lint` has), and so do the exit codes. A misspelt tool name in `--tool`, `--skip` or the `--args` file is an error (exit 2), so a renamed tool can't quietly drop out of the test.
 
 In GitHub Actions, the [action](#github-action) runs it for you.
 

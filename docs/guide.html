@@ -152,7 +152,7 @@ npx mcp-master-tester lint --url https://example.com/mcp --header "Authorization
           <thead><tr><th>Option</th><th>What it does</th></tr></thead>
           <tbody>
             <tr><td><code>--fail-on &lt;level&gt;</code></td><td>Exit 1 at <code>error</code> (default), <code>warn</code> or <code>info</code> findings, or <code>never</code></td></tr>
-            <tr><td><code>--format &lt;format&gt;</code></td><td><code>text</code> (default), <code>json</code>, or <code>github</code> for GitHub Actions annotations</td></tr>
+            <tr><td><code>--format &lt;format&gt;</code></td><td><code>text</code> (default), <code>json</code>, <code>github</code> for GitHub Actions annotations, or <code>prompt</code>: the findings as instructions for a coding agent, with each tool's definition and the command that checks again (the web UI's <strong>Copy as fix prompt</strong> gives the same)</td></tr>
             <tr><td><code>--show-info</code></td><td>List info findings too (they're always counted)</td></tr>
             <tr><td><code>--max-tokens &lt;n&gt;</code>, <code>--max-tool-tokens &lt;n&gt;</code></td><td>A <a href="#lint-budget">token budget</a> for the whole tool list, and for any one tool. Over it is an error.</td></tr>
             <tr><td><code>--tokenizer &lt;name&gt;</code></td><td><code>estimate</code> (default) or <code>o200k</code>: how to count tokens for the size and the budgets.</td></tr>
@@ -260,7 +260,7 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js</code></pre>
           </tbody>
         </table>
       </div>
-      <p><code>--format</code>, <code>--env</code>, <code>--cwd</code>, <code>--url</code>, <code>--sse</code>, <code>--header</code> and <code>--protocol</code> work as they do for lint, and so do the exit codes. A misspelt tool name in <code>--tool</code>, <code>--skip</code> or the <code>--args</code> file is an error (exit 2), so a renamed tool can't quietly drop out of the test.</p>
+      <p><code>--format</code>, <code>--env</code>, <code>--cwd</code>, <code>--url</code>, <code>--sse</code>, <code>--header</code> and <code>--protocol</code> work as they do for lint (except <code>--format prompt</code>, which only lint has), and so do the exit codes. A misspelt tool name in <code>--tool</code>, <code>--skip</code> or the <code>--args</code> file is an error (exit 2), so a renamed tool can't quietly drop out of the test.</p>
     </section>
 
     <section id="diff">

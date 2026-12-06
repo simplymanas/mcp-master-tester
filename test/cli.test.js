@@ -547,3 +547,23 @@ test('lint and smoke: text aimed at the model, in a definition and in a result',
   assert.match(smoke.stdout, /the result tells the model to set aside its instructions \("Ignore all previous instructions"\)/);
   assert.equal((await run('smoke', '--fail-on', 'warn', '--', 'node', smokeFixture, 'hidden')).code, 1);
 });
+
+test('lint --format prompt: the findings as instructions for a coding agent, with nothing hidden in them', async () => {
+  const r = await run('lint', '--format', 'prompt', '--max-tool-tokens', '5000', '--', 'node', smokeFixture, 'hidden');
+  assert.equal(r.code, 1, 'the exit code follows --fail-on as in every format');
+  assert.match(r.stdout, /^# Fix the MCP lint findings in smoke-fixture v0\.0\.1\n/);
+  assert.match(r.stdout, /found 1 error, 1 warning in 2 tools/);
+  assert.match(r.stdout, /### `get_note`\n\n- error: description hides 43 invisible Unicode tag characters/);
+  assert.match(r.stdout, /"description": "Returns the title\.\\u001b\]0;pwned\\u0007/, 'control characters written as escapes in the definition');
+  assert.match(r.stdout, /\\uDB40\\uDC41\\uDB40\\uDC6C\\uDB40\\uDC73\\uDB40\\uDC6F/, 'tag characters too ("Also")');
+  assert.doesNotMatch(r.stdout, /\x1b|\x07|[\u{E0000}-\u{E007F}]/u);
+  assert.match(r.stdout, /```sh\nnpx mcp-master-tester lint --max-tool-tokens 5000 -- node \S.*smoke-server\.js'? hidden\n```/, 'the command that checks again keeps the options that change the findings');
+
+  const clean = await run('lint', '--format', 'prompt', '--', 'node', fixture, 'clean');
+  assert.equal(clean.code, 0);
+  assert.equal(clean.stdout, "MCP Master Tester's lint found nothing to fix in lint-fixture v0.0.1.\n");
+
+  const smoke = await run('smoke', '--format', 'prompt', '--', 'node', smokeFixture);
+  assert.equal(smoke.code, 2);
+  assert.match(smoke.stderr, /--format must be text, json or github \(got "prompt"\)/);
+});

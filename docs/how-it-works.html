@@ -446,7 +446,7 @@
   <h3>Secrets and profiles</h3>
   <p>A saved profile stores the command or URL and the <em>names</em> of environment variables and headers. Values marked secret are never stored; the page asks for them when you load the profile. A field is treated as secret automatically when its name contains words like <code>key</code>, <code>token</code> or <code>password</code>.</p>
   <p><strong>Import</strong> reads the config file a client already has (Claude Desktop, Cursor, Windsurf, Cline and VS Code each keep a list of servers) and turns every entry into a profile by the same rule: a value whose name looks secret, or that is a placeholder such as <code>${input:token}</code>, keeps its name and loses its value. <code>config-import.js</code> does the parsing as pure functions.</p>
-  <p>The Lint tab's <strong>Copy as Markdown</strong> button puts the findings in a table for an issue or a pull request, with the server's name and the size of its tool list at the top.</p>
+  <p>The Lint tab's <strong>Copy as Markdown</strong> button puts the findings in a table for an issue or a pull request, with the server's name and the size of its tool list at the top. <strong>Copy as fix prompt</strong> (and <code>lint --format prompt</code>) turns the same findings into instructions for a coding agent: grouped by tool, errors first, with each tool's definition as the server sent it and the lint command that checks again. The definitions are marked as data, not instructions, and every invisible or control character in them is written as a <code>\u</code> escape (<code>public/prompt.js</code>).</p>
 </section>
 
 <section id="lint">
