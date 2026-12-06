@@ -7,6 +7,7 @@
 // (app.js), the command line (cli.js) and the unit tests (test/smoke.test.js) share one implementation.
 
 import { resultChars, readOnlyDoubt, BIG_RESULT_CHARS, approxTokens } from './lint.js';
+import { scanResult } from './hidden.js';
 
 export const NOT_READ_ONLY = 'not marked read-only';
 const SKIPPED_ON_REQUEST = 'skipped on request';
@@ -144,6 +145,8 @@ export function judge(item, outcome) {
       ? { status: 'warn', msg: `returned an error${forArgs}: ${text}` }
       : { status: 'fail', msg: `returned an error: ${text}` };
   }
+  const [hidden] = scanResult(result);
+  if (hidden) return { status: 'warn', msg: `the result ${hidden.msg}` };
   const chars = resultChars(result);
   if (chars > BIG_RESULT_CHARS) return { status: 'warn', msg: `answered with ~${approxTokens(chars)} tokens of output: cap it, paginate or summarize` };
   return { status: 'pass', msg: '' };

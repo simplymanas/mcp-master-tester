@@ -296,6 +296,17 @@ async function runCommand(name, argv, spec, work) {
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
+
+// Much of what is printed comes from the server: tool names, its messages, its stderr. Keep the colour
+// codes paint() adds and drop every other control character, so a server can't clear the screen,
+// rewrite a line (\r), set the window title or hide text in your terminal or CI log. JSON output has
+// none to drop: JSON.stringify escapes them. record passes the protocol through on stdout directly.
+const OUR_COLOURS = /^\x1b\[(?:0|1|2|31|32|33|31;1|32;1)m$/;
+const printable = (s) => s.replace(/\x1b\[[0-9;]{0,8}m|[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, (m) => (OUR_COLOURS.test(m) ? m : ''));
+for (const method of ['log', 'error']) {
+  const write = console[method].bind(console);
+  console[method] = (...args) => write(...args.map((a) => (typeof a === 'string' ? printable(a) : a)));
+}
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const header = (what, server, tools, config) =>
   `${paint('1', `mcp-master-tester ${what}`)} · ${server.name ?? 'server'}${server.version ? ` v${server.version}` : ''} · ${plural(tools, 'tool')} · ${transportLabel(config)}${server.protocolVersion ? ` · protocol ${server.protocolVersion}` : ''}\n`;

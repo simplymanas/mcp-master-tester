@@ -16,11 +16,12 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 // and the eval command, 17 kB of source), and at 1.13.0 for the December release: the server.json check
 // (public/registry.js, 17 kB of source, shared with the scorecard), the freshness rule, and eval with more
 // than one provider and server, and at 1.15.0 for session stats and recording (public/stats.js and the
-// record command). Set once for the whole release; measure again when it ships.
+// record command), the hidden-text scan (public/hidden.js) and the web UI's server on node:http instead of
+// Express (which removed 65 installed packages). Set once for the whole release; measure again when it ships.
 // Contributor docs and the detailed smoke-test reference moved out of the README to the website and
 // CONTRIBUTING.md to keep the README itself small.
-const MAX_TARBALL_BYTES = 114_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec)
-const MAX_UNPACKED_BYTES = 370_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec)
+const MAX_TARBALL_BYTES = 122_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec)
+const MAX_UNPACKED_BYTES = 395_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec)
 
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -32,7 +33,7 @@ test('the only runtime dependency is the MCP client SDK', () => {
 });
 
 // eval calls the Anthropic API through its SDK. It is an optional peer: npm doesn't install it, so
-// everyone who never runs eval still gets two dependencies. cli.js loads it only inside eval.
+// everyone who never runs eval still gets one dependency. cli.js loads it only inside eval.
 test('the only peer dependencies are the Anthropic SDK, gpt-tokenizer and openai, all optional', () => {
   assert.deepEqual(Object.keys(pkg.peerDependencies ?? {}), ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']);
   const cli = readFileSync(path.join(root, 'cli.js'), 'utf8');
@@ -87,4 +88,19 @@ test('the website uses no inline style attributes, which its Content-Security-Po
     if (!/style-src 'self'/.test(html)) continue;
     assert.deepEqual(html.match(/\sstyle="[^"]*"/g) ?? [], [], `${path.relative(root, page)}: move these into a stylesheet`);
   }
+});
+
+// The source talks about invisible characters a lot (public/hidden.js): it must write them as escapes,
+// so a reviewer sees every character in a file. Tab, newline and carriage return are the exceptions.
+test('no file in the repository holds a raw invisible or control character', () => {
+  const files = execSync('git ls-files', { cwd: root, encoding: 'utf8' }).split('\n')
+    .filter((f) => f && !/\.(png|gif|jpe?g|ico|webp|mp4)$/i.test(f) && f !== 'package-lock.json');
+  const invisible = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\u180E\uFE00-\uFE0F\u{E0000}-\u{E01EF}]/u;
+  const found = [];
+  for (const f of files) {
+    let text;
+    try { text = readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
+    text.split('\n').forEach((line, i) => { if (invisible.test(line)) found.push(`${f}:${i + 1}`); });
+  }
+  assert.deepEqual(found, [], 'write these characters as escapes, such as \\u200B');
 });
