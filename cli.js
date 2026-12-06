@@ -23,6 +23,7 @@ import { checkSpec, requestMeta, PROBES, SPEC_VERSION } from './public/spec.js';
 import { readRecording, summarize, CONTEXT_WINDOW } from './public/stats.js';
 import { record } from './record.js';
 import { lintTools, toolListSize, sizeLines } from './public/lint.js';
+import { fixPrompt, recheckCommand } from './public/prompt.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
 import { checkServerJson, shellLine, REGISTRY_API } from './public/registry.js';
@@ -56,7 +57,8 @@ Usage:
   --url <url>              A Streamable HTTP server (add --sse for the legacy SSE transport)
 
 Options for every command:
-  --format <format>     text (default), json, or github (GitHub Actions annotations)
+  --format <format>     text (default), json, or github (GitHub Actions annotations).
+                        lint also has prompt: the findings as instructions for a coding agent
   --env KEY=VALUE       Environment variable for a stdio server (repeatable)
   --cwd <dir>           Working directory for a stdio server
   --header "Name: value"  HTTP header (repeatable), e.g. --header "Authorization: Bearer $TOKEN"
@@ -183,7 +185,7 @@ const COMMON_OPTIONS = {
 };
 
 // Parses what lint and smoke share: where the server is, the output format and the --fail-on level.
-function parseCommandArgs(argv, { options, failLevels }) {
+function parseCommandArgs(argv, { options, failLevels, formats = ['text', 'json', 'github'] }) {
   const dash = argv.indexOf('--');
   const own = dash === -1 ? argv : argv.slice(0, dash);
   const command = dash === -1 ? [] : argv.slice(dash + 1);
@@ -200,7 +202,7 @@ function parseCommandArgs(argv, { options, failLevels }) {
   if (values.help) return { help: true };
   if (positionals.length) throw new UsageError(`Unexpected argument "${positionals[0]}". Put the server command after "--".`);
   if (!failLevels.includes(values['fail-on'])) throw new UsageError(`--fail-on must be ${failLevels.slice(0, -1).join(', ')} or ${failLevels.at(-1)} (got "${values['fail-on']}")`);
-  if (!['text', 'json', 'github'].includes(values.format)) throw new UsageError(`--format must be text, json or github (got "${values.format}")`);
+  if (!formats.includes(values.format)) throw new UsageError(`--format must be ${formats.slice(0, -1).join(', ')} or ${formats.at(-1)} (got "${values.format}")`);
   const timeout = Number(values.timeout);
   if (!Number.isFinite(timeout) || timeout <= 0) throw new UsageError(`--timeout must be a positive number of milliseconds (got "${values.timeout}")`);
   if (values.url && command.length) throw new UsageError('Give either --url or a command after "--", not both.');
@@ -340,6 +342,7 @@ async function loadO200k() {
 
 const runLint = (argv) => runCommand('lint', argv, {
   failLevels: ['error', 'warn', 'info', 'never'],
+  formats: ['text', 'json', 'github', 'prompt'],
   options: {
     'show-info': { type: 'boolean', default: false },
     'max-tokens': { type: 'string' },
@@ -370,6 +373,16 @@ const runLint = (argv) => runCommand('lint', argv, {
   if (format === 'json') {
     console.log(JSON.stringify({ server: serverJson(server), transport: config.transport, tools: tools.length, counts, failOn, passed: !failed,
       size, ...(Object.keys(budget).length ? { budget } : {}), ...(timeSensitive.length ? { timeSensitive } : {}), findings }, null, 2));
+  } else if (format === 'prompt') {
+    // The options that change the findings go into the command that checks again; --fail-on doesn't.
+    const flags = [];
+    if (values['show-info']) flags.push('--show-info');
+    for (const flag of ['max-tokens', 'max-tool-tokens']) if (values[flag] !== undefined) flags.push(`--${flag}`, values[flag]);
+    if (values.tokenizer !== 'estimate') flags.push('--tokenizer', values.tokenizer);
+    if (timeSensitive.length) flags.push('--time-sensitive', timeSensitive.join(','));
+    if (config.protocol !== 'auto') flags.push('--protocol', config.protocol);
+    const secrets = Object.keys(config.headers ?? {}).length + Object.keys(config.env ?? {}).length > 0;
+    process.stdout.write(fixPrompt(findings, { tools, serverInfo: server, showInfo: values['show-info'], recheck: recheckCommand(config, flags), headersLeftOut: secrets }));
   } else if (format === 'github') {
     const kind = { error: 'error', warn: 'warning', info: 'notice' };
     for (const f of findings) console.log(ghAnnotation(kind[f.sev], `MCP lint: ${f.target}`, f.msg));

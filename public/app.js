@@ -1,6 +1,7 @@
 // MCP Master Tester — UI
 // Author: @simplymanas
 
+import { fixPrompt, recheckCommand } from './prompt.js';
 import { lintTools, resultChars, unhelpfulError, wrapsTextOnly, readOnlyDoubt, outputSchemaProblems, lintMarkdown, toolListSize, sizeLines, BIG_RESULT_CHARS, approxTokens } from './lint.js';
 import { scanResult } from './hidden.js';
 import { esc, SECRET_RE, formFields } from './forms.js';
@@ -807,7 +808,8 @@ function lintSummaryHtml() {
   const cls = { error: 'err', warn: 'warn', info: 'info' };
   return `<h1 class="d-title">Lint report</h1>
     <div class="badges"><span class="badge err">${n('error')} errors</span><span class="badge warn">${n('warn')} warnings</span><span class="badge info">${n('info')} info</span>
-      <button class="btn tiny" data-act="copylint" title="A Markdown table, for pasting into an issue or a pull request">Copy as Markdown</button></div>
+      <button class="btn tiny" data-act="copylint" title="A Markdown table, for pasting into an issue or a pull request">Copy as Markdown</button>
+      ${state.lint.length ? '<button class="btn tiny" data-act="copyprompt" title="The findings, each tool\'s definition and the command that checks again, as instructions for a coding agent such as Claude Code">Copy as fix prompt</button>' : ''}</div>
     ${state.tools.length ? `<ul class="size-lines">${Object.values(sizeLines(toolListSize(state.tools))).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
     <p class="hint">Static checks of tool definitions against the MCP spec and model-usability practice. Click a finding in the list to open the tool.</p>
     ${state.lint.length ? `<table class="grid"><tr><th>Severity</th><th>Tool</th><th>Finding</th></tr>
@@ -1128,6 +1130,16 @@ $('#detail').addEventListener('click', async (e) => {
     navigator.clipboard.writeText(lintMarkdown(state.lint, { serverInfo: state.session?.serverInfo, tools: state.tools.length, size: state.tools.length ? toolListSize(state.tools) : undefined }))
       .then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed'; })
       .finally(() => setTimeout(() => { b.textContent = 'Copy as Markdown'; }, 1500));
+  }
+  if (act === 'copyprompt') {
+    const b = e.target;
+    const config = state.session?.config;
+    const flags = ['--show-info', ...(config?.protocol && config.protocol !== 'auto' ? ['--protocol', config.protocol] : [])];
+    const secrets = Object.keys(config?.headers ?? {}).length + Object.keys(config?.env ?? {}).length > 0;
+    const fromCalls = [state.bigResults, state.badErrors, state.hiddenInResults].some((o) => Object.keys(o ?? {}).length);
+    navigator.clipboard.writeText(fixPrompt(state.lint, { tools: state.tools, serverInfo: state.session?.serverInfo, recheck: recheckCommand(config, flags), headersLeftOut: secrets, fromCalls }))
+      .then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed'; })
+      .finally(() => setTimeout(() => { b.textContent = 'Copy as fix prompt'; }, 1500));
   }
   if (act === 'raw') {
     if (state.rawMode) {
