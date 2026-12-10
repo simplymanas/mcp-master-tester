@@ -80,6 +80,6 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@modelcontextprotocol/server-everything": "^2026.8.31",
     "gpt-tokenizer": "^4.1.2",
-    "openai": "7.68.0"
+    "openai": "7.71.0"
   }
 }
