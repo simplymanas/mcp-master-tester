@@ -71,6 +71,7 @@ const head = (d) => `<!doctype html>
       <a href="guide.html">Docs</a>
       <a href="survey.html" class="hide-sm">Survey</a>
       <a href="scorecard.html" aria-current="page">Scorecard</a>
+      <a href="stats.html" class="hide-sm">Stats</a>
       <a href="https://github.com/simplymanas/mcp-master-tester" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
     </nav>
   </div>
