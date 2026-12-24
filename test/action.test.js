@@ -48,6 +48,7 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TOKENIZER: 'estimate' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'the default adds no flag');
   assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_TOKENIZER: 'tiktoken' }), /tokenizer must be estimate, o200k/);
+  assert.match(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'diff', MMT_TOKENIZER: 'o200k' })[0].argv.join(' '), /--tokenizer o200k -- node s\.js$/);
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_PROTOCOL: '2026-07-28' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--protocol', '2026-07-28', '--fail-on', 'error', '--', 'node', 's.js']);
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_PROTOCOL: 'auto' })[0].argv,
@@ -150,6 +151,12 @@ test('summarize: a run that could not start shows why', () => {
 test('summarize: run-level rows have no tool, and hints name the action inputs, not CLI flags', () => {
   const { markdown } = summarize('smoke', '::warning title=MCP smoke%3A untested tools::1 of 3 tools was not tested: send_mail. Add --all to run it, or --fail-on skip to fail when a tool goes untested.', '', 0);
   assert.match(markdown, /\| warning \|  \| 1 of 3 tools was not tested: send_mail\. Add `all: true` to run it, or `smoke-fail-on: skip` to fail/);
+});
+
+test('summarize: the diff token line is a total, not an info finding', () => {
+  const { markdown } = summarize('diff', '::notice title=MCP diff tokens::Tool list: ~10 → ~12 tokens (+2, +20%).\nMCP diff: no changes. Failing on: breaking.', '', 0);
+  assert.match(markdown, /Tool list: ~10 → ~12 tokens/);
+  assert.doesNotMatch(markdown, /info finding|changes are intended/);
 });
 
 // Runs the entry point the way the composite step does, with GitHub's summary and output files.

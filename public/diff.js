@@ -12,6 +12,8 @@
 //   info      additive: a new tool, a new optional parameter, a wider type
 // Pure functions, shared by the CLI and the unit tests.
 
+import { toolListSize } from './lint.js';
+
 export const LOCKFILE_VERSION = 1;
 export const DEFAULT_LOCKFILE = 'mcp-tools.lock.json';
 export const DIFF_LEVELS = ['breaking', 'warn', 'info'];
@@ -169,4 +171,20 @@ export function diffTools(before, after) {
 
   const order = { breaking: 0, warn: 1, info: 2 };
   return out.sort((x, y) => order[x.sev] - order[y.sev] || (x.target < y.target ? -1 : x.target > y.target ? 1 : 0));
+}
+
+// The tool list's tokens before and after, both counted as lint counts them, on the lockfile's fields.
+// tools holds only those whose count changed, biggest change first; a new or removed one has 0 on a side.
+export function diffSize(before, after, tokenizer) {
+  const size = (lock) => toolListSize(Object.entries(lock.tools ?? {}).map(([name, def]) => ({ name, ...def })), tokenizer);
+  const a = size(before);
+  const b = size(after);
+  const old = new Map(a.tools.map((t) => [t.name, t.tokens]));
+  const now = new Map(b.tools.map((t) => [t.name, t.tokens]));
+  const tools = [...new Set([...old.keys(), ...now.keys()])]
+    .map((name) => ({ name, before: old.get(name) ?? 0, after: now.get(name) ?? 0 }))
+    .map((t) => ({ ...t, change: t.after - t.before }))
+    .filter((t) => t.change)
+    .sort((x, y) => Math.abs(y.change) - Math.abs(x.change) || x.name.localeCompare(y.name));
+  return { before: a.tokens, after: b.tokens, change: b.tokens - a.tokens, ...(a.tokenizer ? { tokenizer: a.tokenizer } : {}), tools };
 }
