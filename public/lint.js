@@ -316,13 +316,18 @@ export function descriptionIndent(text) {
 // Characters a tool result puts into a model's context. structuredContent usually repeats the text
 // content (the spec asks servers to send both), so count whichever is larger rather than the sum.
 export function resultChars(res) {
+  return resultSize(res, (s) => s.length);
+}
+
+// Measure each text block and the compact structured output in the same units.
+export function resultSize(res, measure) {
   if (!res) return 0;
   let text = 0;
   for (const c of res.content ?? []) {
-    if (c.type === 'text') text += c.text?.length ?? 0;
-    else if (c.type === 'resource') text += c.resource?.text?.length ?? 0;
+    if (c.type === 'text') text += measure(c.text ?? '');
+    else if (c.type === 'resource') text += measure(c.resource?.text ?? '');
   }
-  const structured = res.structuredContent === undefined ? 0 : JSON.stringify(res.structuredContent).length;
+  const structured = res.structuredContent === undefined ? 0 : measure(JSON.stringify(res.structuredContent));
   return Math.max(text, structured);
 }
 

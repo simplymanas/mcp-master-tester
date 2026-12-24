@@ -87,6 +87,8 @@ smoke options:
   --skip <name>         Don't run this tool (repeatable)
   --args <file>         JSON file with the arguments to send: { "tool_name": { "param": "value" } }
                         Tools not in the file get arguments built from their schema.
+  --max-result-tokens <n>  Fail when a tool result exceeds this many tokens (default: warn above ~10,000)
+  --tokenizer <name>    Count result tokens with estimate (default) or o200k, as for lint
   --print-args          Print the arguments that would be sent, as JSON you can save, edit and
                         pass back with --args. Runs nothing.
   --fail-on <level>     Exit 1 on: fail (default), warn, skip, or never. Each level includes
@@ -341,10 +343,21 @@ async function loadO200k(command) {
   }
 }
 
-// --tokenizer for lint and diff: undefined means the estimate.
+// --tokenizer for lint, smoke and diff: undefined means the estimate.
 async function tokenizerFor(command, name) {
   if (!TOKENIZERS.includes(name)) throw new UsageError(`--tokenizer must be one of ${TOKENIZERS.join(', ')} (got "${name}")`);
   return name === 'o200k' ? loadO200k(command) : undefined;
+}
+
+function tokenBudgets(values, flags) {
+  const budget = {};
+  for (const [flag, key] of flags) {
+    if (values[flag] === undefined) continue;
+    const n = Number(values[flag]);
+    if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--${flag} must be a whole number of tokens above 0 (got "${values[flag]}")`);
+    budget[key] = n;
+  }
+  return budget;
 }
 
 const runLint = (argv) => runCommand('lint', argv, {
@@ -358,13 +371,7 @@ const runLint = (argv) => runCommand('lint', argv, {
     'time-sensitive': { type: 'string', multiple: true, default: [] },
   },
 }, async ({ values, config, failOn, format, timeout }) => {
-  const budget = {};
-  for (const [flag, key] of [['max-tokens', 'maxTokens'], ['max-tool-tokens', 'maxToolTokens']]) {
-    if (values[flag] === undefined) continue;
-    const n = Number(values[flag]);
-    if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--${flag} must be a whole number of tokens above 0 (got "${values[flag]}")`);
-    budget[key] = n;
-  }
+  const budget = tokenBudgets(values, [['max-tokens', 'maxTokens'], ['max-tool-tokens', 'maxToolTokens']]);
   const tokenizer = await tokenizerFor('lint', values.tokenizer);
   const { tools, server, hasTools } = await withServer(config, timeout, (s) => s);
   const timeSensitive = [...new Set(values['time-sensitive'].flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean))];
@@ -439,9 +446,13 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     tool: { type: 'string', multiple: true, default: [] },
     skip: { type: 'string', multiple: true, default: [] },
     args: { type: 'string' },
+    'max-result-tokens': { type: 'string' },
+    tokenizer: { type: 'string', default: 'estimate' },
     'print-args': { type: 'boolean', default: false },
   },
-}, ({ values, config, failOn, format, timeout }) => {
+}, async ({ values, config, failOn, format, timeout }) => {
+  const budget = tokenBudgets(values, [['max-result-tokens', 'maxResultTokens']]);
+  budget.tokenizer = await tokenizerFor('smoke', values.tokenizer);
   const given = values.args ? readArgsFile(values.args) : {};
 
   return withServer(config, timeout, async ({ client, tools, server }) => {
@@ -478,7 +489,7 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     const width = Math.min(40, Math.max(0, ...plan.map((p) => p.tool.length)));
     const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${r.tool.padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
     if (format === 'text') console.log(header('smoke', server, tools.length, config));
-    const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); });
+    const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); }, budget);
 
     const counts = countSmoke(results);
     const failed = smokeFailed(results, failOn);

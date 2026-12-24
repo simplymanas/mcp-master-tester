@@ -579,3 +579,16 @@ test('lint --format prompt: the findings as instructions for a coding agent, wit
   assert.equal(smoke.code, 2);
   assert.match(smoke.stderr, /--format must be text, json or github \(got "prompt"\)/);
 });
+
+test('smoke: --max-result-tokens uses the selected tokenizer and respects --fail-on', async () => {
+  const smoke = (...flags) => run('smoke', '--tool', 'get_weather', ...flags, '--', 'node', smokeFixture);
+  const over = await smoke('--max-result-tokens', '1');
+  assert.equal(over.code, 1);
+  assert.match(over.stdout, /over the budget of 1/);
+  assert.equal((await smoke('--max-result-tokens', '1', '--fail-on', 'never')).code, 0);
+  assert.equal((await smoke('--max-result-tokens', '8')).code, 0);
+  const exact = await smoke('--max-result-tokens', '8', '--tokenizer', 'o200k');
+  assert.equal(exact.code, 1);
+  assert.match(exact.stdout, /o200k tokens/);
+  assert.match((await smoke('--max-result-tokens', '0')).stderr, /must be a whole number/);
+});
