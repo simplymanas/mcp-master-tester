@@ -425,7 +425,7 @@ Tool list: ~2,300 → ~2,712 tokens (+412, +18%)
 Per tool: search +142, export_csv +131 (new), get_user +96, get_weather +43
 ```
 
-The last two lines show what the change costs on every request, in total and per tool. They are for information and never fail the run. `--tokenizer o200k` counts them exactly, as in `lint`.
+The last two lines show what the change costs on every request, in total and per tool. They are for information and never fail the run. They are counted on the fields the lockfile keeps, so the total can differ slightly from lint's. `--tokenizer o200k` counts them exactly, as in `lint`.
 
 | Level | What counts |
 |---|---|
