@@ -399,6 +399,8 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 | `--skip <name>` | Leave this tool out (repeatable). With `--fail-on skip`, this is how you list the skips you expect. |
 | `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` |
 | `--print-args` | Print the arguments that would be sent, and run nothing |
+| `--max-result-tokens <n>` | Fail when a tool's result is over this many tokens. Replaces the fixed warning at ~10,000. |
+| `--tokenizer <name>` | How to count result tokens: `estimate` (default) or `o200k`, as in `lint` |
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |
 | `--timeout <ms>` | How long each tool may take (default 30000) |
 

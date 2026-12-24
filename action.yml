@@ -66,6 +66,10 @@ inputs:
       with skip or tools), or never.
     required: false
     default: fail
+  max-result-tokens:
+    description: Fail the smoke test when any tool's result is over this many tokens.
+    required: false
+    default: ''
   lockfile:
     description: Tool lockfile that diff compares with. Create it with "npx mcp-master-tester snapshot" and commit it.
     required: false
@@ -207,6 +211,7 @@ runs:
         MMT_TOKENIZER: ${{ inputs.tokenizer }}
         MMT_TIME_SENSITIVE_TOOLS: ${{ inputs.time-sensitive-tools }}
         MMT_SMOKE_FAIL_ON: ${{ inputs.smoke-fail-on }}
+        MMT_MAX_RESULT_TOKENS: ${{ inputs.max-result-tokens }}
         MMT_LOCKFILE: ${{ inputs.lockfile }}
         MMT_DIFF_FAIL_ON: ${{ inputs.diff-fail-on }}
         MMT_TOOLS: ${{ inputs.tools }}

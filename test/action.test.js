@@ -47,6 +47,9 @@ test('planRuns: a stdio server gets lint then smoke, with the command after --',
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--max-tokens', '8000', '--tokenizer', 'o200k', '--', 'node', 's.js']);
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_TOKENIZER: 'estimate' })[0].argv,
     ['lint', '--format', 'github', '--timeout', '30000', '--fail-on', 'error', '--', 'node', 's.js'], 'the default adds no flag');
+  assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'smoke', MMT_MAX_RESULT_TOKENS: '2500', MMT_TOKENIZER: 'o200k' })[0].argv,
+    ['smoke', '--format', 'github', '--timeout', '30000', '--fail-on', 'fail', '--max-result-tokens', '2500', '--tokenizer', 'o200k', '--', 'node', 's.js']);
+  assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'smoke', MMT_MAX_RESULT_TOKENS: '0' }), /max-result-tokens must be a whole number/);
   assert.throws(() => planRuns({ MMT_COMMAND: 'node s.js', MMT_TOKENIZER: 'tiktoken' }), /tokenizer must be estimate, o200k/);
   assert.match(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'diff', MMT_TOKENIZER: 'o200k' })[0].argv.join(' '), /--tokenizer o200k -- node s\.js$/);
   assert.deepEqual(planRuns({ MMT_COMMAND: 'node s.js', MMT_CHECKS: 'lint', MMT_PROTOCOL: '2026-07-28' })[0].argv,

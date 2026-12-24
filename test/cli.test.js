@@ -579,3 +579,20 @@ test('lint --format prompt: the findings as instructions for a coding agent, wit
   assert.equal(smoke.code, 2);
   assert.match(smoke.stderr, /--format must be text, json or github \(got "prompt"\)/);
 });
+
+test('smoke --max-result-tokens: fails when a tool result exceeds the token limit and validates the flag', async () => {
+  const bad = await run('smoke', '--max-result-tokens', '0', '--', 'node', smokeFixture);
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /--max-result-tokens must be a whole number of tokens above 0/);
+
+  const over = await run('smoke', '--max-result-tokens', '1', '--tool', 'get_weather', '--', 'node', smokeFixture);
+  assert.equal(over.code, 1, over.stderr);
+  assert.match(over.stdout, /fail\s+get_weather.*over the limit of 1:/);
+
+  const exact = await run('smoke', '--max-result-tokens', '1', '--tokenizer', 'o200k', '--tool', 'get_weather', '--', 'node', smokeFixture);
+  assert.equal(exact.code, 1, exact.stderr);
+  assert.match(exact.stdout, /fail\s+get_weather.*o200k tokens, over the limit of 1:/);
+
+  const okRun = await run('smoke', '--max-result-tokens', '1000', '--tool', 'get_weather', '--', 'node', smokeFixture);
+  assert.equal(okRun.code, 0, okRun.stdout + okRun.stderr);
+});

@@ -117,13 +117,26 @@ export function planSmoke(tools, { all = false, only = [], skip = [], given = {}
 const connectionClosed = (o) => o.code === -32000 || /connection closed|not connected|session not found/i.test(String(o.error ?? ''));
 const oneLine = (text, max = 160) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 
+function resultTokens(res, tokenizer) {
+  if (!res) return 0;
+  if (!tokenizer) return Math.round(resultChars(res) / 4);
+  let text = '';
+  for (const c of res.content ?? []) {
+    if (c.type === 'text' && c.text) text += c.text;
+    else if (c.type === 'resource' && c.resource?.text) text += c.resource.text;
+  }
+  const structured = res.structuredContent === undefined ? '' : JSON.stringify(res.structuredContent);
+  return Math.max(text ? tokenizer.count(text) : 0, structured ? tokenizer.count(structured) : 0);
+}
+
 /**
  * Judge one call.
  * @param {object} item     an entry from planSmoke() with run: true
  * @param {object} outcome  { ok: true, result, ms } or { ok: false, error, code, ms }
+ * @param {object} [budget] { maxResultTokens?, tokenizer? }
  * @returns {{status: 'pass'|'warn'|'fail'|'skip', msg: string}}
  */
-export function judge(item, outcome) {
+export function judge(item, outcome, budget = {}) {
   const madeUp = item.source === 'made-up';
   const forArgs = madeUp ? ` for the made-up ${item.made.map((n) => `"${n}"`).join(', ') || 'arguments'}` : '';
 
@@ -148,7 +161,16 @@ export function judge(item, outcome) {
   const [hidden] = scanResult(result);
   if (hidden) return { status: 'warn', msg: `the result ${hidden.msg}` };
   const chars = resultChars(result);
-  if (chars > BIG_RESULT_CHARS) return { status: 'warn', msg: `answered with ~${approxTokens(chars)} tokens of output: cap it, paginate or summarize` };
+  if (budget.maxResultTokens !== undefined) {
+    const tokens = resultTokens(result, budget.tokenizer);
+    if (tokens > budget.maxResultTokens) {
+      const unit = budget.tokenizer ? `${budget.tokenizer.name} tokens` : 'tokens';
+      const shown = budget.tokenizer ? tokens.toLocaleString('en-US') : `~${tokens.toLocaleString('en-US')}`;
+      return { status: 'fail', msg: `answered with ${shown} ${unit}, over the limit of ${budget.maxResultTokens.toLocaleString('en-US')}: cap it, paginate or summarize` };
+    }
+  } else if (chars > BIG_RESULT_CHARS) {
+    return { status: 'warn', msg: `answered with ~${approxTokens(chars)} tokens of output: cap it, paginate or summarize` };
+  }
   return { status: 'pass', msg: '' };
 }
 
@@ -157,9 +179,10 @@ export function judge(item, outcome) {
  * @param {object[]} plan  from planSmoke()
  * @param {(name: string, args: object) => Promise<object>} call  resolves to an outcome (see judge); never rejects
  * @param {(result: object, index: number) => void} [onResult]  called as each tool finishes
+ * @param {object} [budget] { maxResultTokens?, tokenizer? }
  * @returns {Promise<{tool: string, status: string, msg: string, ms?: number, args?: object, source?: string}[]>}
  */
-export async function runSmoke(plan, call, onResult = () => {}) {
+export async function runSmoke(plan, call, onResult = () => {}, budget = {}) {
   const results = [];
   let closedDuring = null;
   for (const item of plan) {
@@ -170,7 +193,7 @@ export async function runSmoke(plan, call, onResult = () => {}) {
       result = { tool: item.tool, status: 'skip', msg: `not run: the server connection closed during "${closedDuring}"` };
     } else {
       const outcome = await call(item.tool, item.args);
-      result = { tool: item.tool, ...judge(item, outcome), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
+      result = { tool: item.tool, ...judge(item, outcome, budget), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
       if (!outcome.ok && connectionClosed(outcome)) closedDuring = item.tool;
     }
     results.push(result);

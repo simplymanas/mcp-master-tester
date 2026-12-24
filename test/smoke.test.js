@@ -232,3 +232,28 @@ test('runSmoke: a held-back tool is never called, and counts as untested', async
   assert.equal(smokeFailed(results, 'fail'), false);
   assert.equal(smokeFailed(results, 'skip'), true);
 });
+
+test('judge: maxResultTokens fails when exceeded and honors a custom tokenizer', () => {
+  const item = { source: 'schema', made: [] };
+  const over = ok({ content: [{ type: 'text', text: 'x'.repeat(80) }] });
+  const under = ok({ content: [{ type: 'text', text: 'x'.repeat(20) }] });
+  assert.equal(judge(item, under, { maxResultTokens: 10 }).status, 'pass');
+  const failed = judge(item, over, { maxResultTokens: 10 });
+  assert.equal(failed.status, 'fail');
+  assert.match(failed.msg, /^answered with ~20 tokens, over the limit of 10:/);
+
+  const tokenizer = { name: 'o200k', count: (text) => text.length };
+  const tokFailed = judge(item, under, { maxResultTokens: 10, tokenizer });
+  assert.equal(tokFailed.status, 'fail');
+  assert.match(tokFailed.msg, /^answered with 20 o200k tokens, over the limit of 10:/);
+
+  const structured = ok({ content: [{ type: 'text', text: 'ok' }], structuredContent: { payload: 'y'.repeat(100) } });
+  assert.equal(judge(item, structured, { maxResultTokens: 20, tokenizer }).status, 'fail');
+});
+
+test('runSmoke: forwards budget options to judge', async () => {
+  const plan = planSmoke([tool('big', { annotations: readOnly })]);
+  const results = await runSmoke(plan, async () => ok({ content: [{ type: 'text', text: 'x'.repeat(400) }] }), () => {}, { maxResultTokens: 50 });
+  assert.equal(results[0].status, 'fail');
+  assert.match(results[0].msg, /over the limit of 50/);
+});

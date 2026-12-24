@@ -89,6 +89,12 @@ export function planRuns(env, { exists = existsSync } = {}) {
   }
   if (wanted.includes('smoke')) {
     const opts = ['--fail-on', oneOf('SMOKE_FAIL_ON', SMOKE_FAIL, 'fail')];
+    const maxResultTokens = get('MAX_RESULT_TOKENS');
+    if (maxResultTokens) {
+      if (!/^[1-9]\d*$/.test(maxResultTokens)) throw new InputError(`max-result-tokens must be a whole number of tokens above 0 (got "${maxResultTokens}")`);
+      opts.push('--max-result-tokens', maxResultTokens);
+    }
+    opts.push(...tokenizerArgs());
     for (const t of items('TOOLS')) opts.push('--tool', t);
     for (const s of items('SKIP')) opts.push('--skip', s);
     if (bool('ALL')) opts.push('--all');

@@ -89,6 +89,9 @@ smoke options:
                         Tools not in the file get arguments built from their schema.
   --print-args          Print the arguments that would be sent, as JSON you can save, edit and
                         pass back with --args. Runs nothing.
+  --max-result-tokens <n>  Fail when a tool's result is over this many tokens. Replaces the
+                        fixed warning at ~10,000.
+  --tokenizer <name>    How to count result tokens: estimate (default) or o200k, as in lint
   --fail-on <level>     Exit 1 on: fail (default), warn, skip, or never. Each level includes
                         the ones before it; skip also fails when a tool went untested and
                         you didn't leave it out yourself with --skip or --tool.
@@ -440,8 +443,17 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     skip: { type: 'string', multiple: true, default: [] },
     args: { type: 'string' },
     'print-args': { type: 'boolean', default: false },
+    'max-result-tokens': { type: 'string' },
+    tokenizer: { type: 'string', default: 'estimate' },
   },
-}, ({ values, config, failOn, format, timeout }) => {
+}, async ({ values, config, failOn, format, timeout }) => {
+  const budget = {};
+  if (values['max-result-tokens'] !== undefined) {
+    const n = Number(values['max-result-tokens']);
+    if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--max-result-tokens must be a whole number of tokens above 0 (got "${values['max-result-tokens']}")`);
+    budget.maxResultTokens = n;
+  }
+  budget.tokenizer = await tokenizerFor('smoke', values.tokenizer);
   const given = values.args ? readArgsFile(values.args) : {};
 
   return withServer(config, timeout, async ({ client, tools, server }) => {
@@ -478,7 +490,7 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     const width = Math.min(40, Math.max(0, ...plan.map((p) => p.tool.length)));
     const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${r.tool.padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
     if (format === 'text') console.log(header('smoke', server, tools.length, config));
-    const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); });
+    const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); }, budget);
 
     const counts = countSmoke(results);
     const failed = smokeFailed(results, failOn);
