@@ -51,7 +51,7 @@ inputs:
     required: false
     default: ''
   tokenizer:
-    description: How lint counts tokens for the size and the budgets. estimate (characters / 4) or o200k (OpenAI's tokenizer, exact).
+    description: How lint and diff count tokens. estimate (characters / 4) or o200k (OpenAI's tokenizer, exact).
     required: false
     default: estimate
   time-sensitive-tools:
