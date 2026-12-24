@@ -17,11 +17,13 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 // (public/registry.js, 17 kB of source, shared with the scorecard), the freshness rule, and eval with more
 // than one provider and server, and at 1.15.0 for session stats and recording (public/stats.js and the
 // record command), the hidden-text scan (public/hidden.js) and the web UI's server on node:http instead of
-// Express (which removed 65 installed packages). Set once for the whole release; measure again when it ships.
+// Express (which removed 65 installed packages), and for 1.16.0: the token change in diff (#99, from a
+// contributor), lint --config for a whole setup of servers, and the directory-readiness profile. Set once
+// for the whole release; measure again when it ships.
 // Contributor docs and the detailed smoke-test reference moved out of the README to the website and
 // CONTRIBUTING.md to keep the README itself small.
-const MAX_TARBALL_BYTES = 122_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec, 121.6 kB at 1.15.0)
-const MAX_UNPACKED_BYTES = 395_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec, 392 kB at 1.15.0)
+const MAX_TARBALL_BYTES = 132_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec, 121.6 kB at 1.15.0)
+const MAX_UNPACKED_BYTES = 425_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec, 392 kB at 1.15.0)
 
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
