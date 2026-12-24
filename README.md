@@ -50,7 +50,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - multi-select arrays
   - JSON editors for objects
   - required-field checks before anything is sent, plus an *Edit as JSON* mode
-- **Running tools:** set a timeout per call. Progress shows live from `notifications/progress`. Tools marked destructive ask for confirmation, and each tool keeps a call history.
+- **Running tools:** set a timeout per call. Progress shows live from `notifications/progress`. Tools marked destructive ask for confirmation, and each tool keeps a call history. Each call sends a new trace id in `_meta` (`traceparent`, W3C trace context), shown in the history with a copy button, so you can find the call in the server's own logs; untick **trace id** next to the timeout if a server rejects unknown `_meta` keys.
 - **Result viewer:** shows the result in readable form:
   - text (JSON is pretty-printed), images, audio, resource links and embedded resources
   - `structuredContent`, with multi-line strings broken at each `\n` so text blocks stay readable, and a hint when it only wraps the text output in one string (as Python FastMCP does when a tool returns a `str`)
