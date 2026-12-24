@@ -67,6 +67,10 @@ export function planRuns(env, { exists = existsSync } = {}) {
     for (const e of lines('ENV')) common.push('--env', e);
     server = ['--', ...command.split(/\s+/)];
   }
+  const tokenizerArgs = () => {
+    const tokenizer = oneOf('TOKENIZER', ['estimate', 'o200k'], 'estimate');
+    return tokenizer === 'estimate' ? [] : ['--tokenizer', tokenizer];
+  };
   // The server goes last: "--" ends cli.js's own options, and everything after it is the command.
   const tail = (opts) => [...opts, ...server];
 
@@ -79,8 +83,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
       if (!/^[1-9]\d*$/.test(v)) throw new InputError(`${name.toLowerCase().replace(/_/g, '-')} must be a whole number of tokens above 0 (got "${v}")`);
       budget.push(flag, v);
     }
-    const tokenizer = oneOf('TOKENIZER', ['estimate', 'o200k'], 'estimate');
-    if (tokenizer !== 'estimate') budget.push('--tokenizer', tokenizer);
+    budget.push(...tokenizerArgs());
     for (const name of items('TIME_SENSITIVE_TOOLS')) budget.push('--time-sensitive', name);
     runs.push({ check: 'lint', argv: ['lint', ...common, '--fail-on', oneOf('LINT_FAIL_ON', LINT_FAIL, 'error'), ...budget, ...tail([])] });
   }
@@ -92,7 +95,7 @@ export function planRuns(env, { exists = existsSync } = {}) {
     if (get('ARGS')) opts.push('--args', get('ARGS'));
     runs.push({ check: 'smoke', argv: ['smoke', ...common, ...tail(opts)] });
   }
-  if (wanted.includes('diff')) runs.push({ check: 'diff', argv: ['diff', ...common, '--lock', lockfile, '--fail-on', oneOf('DIFF_FAIL_ON', DIFF_FAIL, 'breaking'), ...tail([])] });
+  if (wanted.includes('diff')) runs.push({ check: 'diff', argv: ['diff', ...common, '--lock', lockfile, '--fail-on', oneOf('DIFF_FAIL_ON', DIFF_FAIL, 'breaking'), ...tokenizerArgs(), ...tail([])] });
   if (wanted.includes('eval')) {
     const opts = ['--cases', cases, '--fail-on', oneOf('EVAL_FAIL_ON', EVAL_FAIL, 'fail'), '--pass-rate', get('EVAL_PASS_RATE') || '100'];
     for (const m of items('EVAL_MODEL')) opts.push('--model', m);
@@ -128,8 +131,9 @@ export function summarize(check, stdout, stderr, code) {
   for (const line of stdout.split('\n')) {
     const m = /^::(error|warning|notice) title=([^:]*)::(.*)$/.exec(line);
     if (!m) { if (line.startsWith(`MCP ${check}:`)) totals.push(line.slice(`MCP ${check}:`.length).trim()); continue; }
-    if (m[1] === 'notice') { notices++; continue; }
     const title = unescape(m[2]);
+    if (title === 'MCP diff tokens') { totals.push(unescape(m[3])); continue; }  // a total, not a finding
+    if (m[1] === 'notice') { notices++; continue; }
     const target = title.includes(': ') ? title.slice(title.indexOf(': ') + 2) : '';
     const tool = target && !NOT_A_TOOL.has(target) ? `\`${cell(target)}\`` : '';
     const level = check === 'diff' ? { error: 'breaking', warning: 'warn' }[m[1]] : m[1];

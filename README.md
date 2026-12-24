@@ -121,7 +121,7 @@ Staying small is a goal of this project, and the test suite enforces it.
 
 Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-06 (from the 1.15.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `lint --tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 122 kB download.
+- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 122 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -421,7 +421,12 @@ npx mcp-master-tester diff -- node dist/index.js       # in CI: exit 1 on a brea
   breaking  get_weather  output field "celsius": no longer always present
   warn      search       description changed (412 → 980 characters): models read it on every request, so check the new text
   info      export_csv   new tool
+
+Tool list: ~2,300 → ~2,712 tokens (+412, +18%)
+Per tool: search +142, export_csv +131 (new), get_user +96, get_weather +43
 ```
+
+The last two lines show what the change costs on every request, in total and per tool. They are for information and never fail the run. They are counted on the fields the lockfile keeps, so the total can differ slightly from lint's. `--tokenizer o200k` counts them exactly, as in `lint`.
 
 | Level | What counts |
 |---|---|
