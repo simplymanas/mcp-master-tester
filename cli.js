@@ -25,7 +25,7 @@ import { record } from './record.js';
 import { lintTools, toolListSize, sizeLines } from './public/lint.js';
 import { fixPrompt, recheckCommand } from './public/prompt.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
-import { snapshotTools, lockfileText, parseLockfile, diffTools, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
+import { snapshotTools, lockfileText, parseLockfile, diffTools, diffSize, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
 import { checkServerJson, shellLine, REGISTRY_API } from './public/registry.js';
 import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, shortText, DEFAULT_CASES, DEFAULT_MODEL, EVAL_SYSTEM,
   parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from './public/evals.js';
@@ -98,6 +98,7 @@ snapshot options:
 
 diff options:
   --lock <file>         The lockfile to compare with (default ${DEFAULT_LOCKFILE})
+  --tokenizer <name>    How to count the change in tokens: estimate (default) or o200k, as in lint
   --fail-on <level>     Exit 1 on: breaking (default), warn, info, or never. breaking: a change
                         that can fail existing callers or clients. warn: a changed description,
                         annotation or default, or a change it can't classify. info: additions.
@@ -324,20 +325,26 @@ const LINT_LABEL = { error: paint('31;1', 'error'), warn: paint('33', 'warn '), 
 const lintSummary = (counts) => `${plural(counts.error, 'error')}, ${plural(counts.warn, 'warning')}, ${counts.info} info`;
 
 const TOKENIZERS = ['estimate', 'o200k'];
-const TOKENIZER_INSTALL = '--tokenizer o200k needs the gpt-tokenizer package, which is not installed with MCP Master Tester. Run it with\n'
-  + '  npx -p mcp-master-tester -p gpt-tokenizer mcp-master-tester lint --tokenizer o200k ...\n'
+const tokenizerInstall = (command) => '--tokenizer o200k needs the gpt-tokenizer package, which is not installed with MCP Master Tester. Run it with\n'
+  + `  npx -p mcp-master-tester -p gpt-tokenizer mcp-master-tester ${command} --tokenizer o200k ...\n`
   + 'or add it to your project: npm install --save-dev gpt-tokenizer';
 
 // gpt-tokenizer is an optional peer dependency, like the Anthropic SDK for eval: only --tokenizer o200k
 // needs it. Its o200k counts match OpenAI's tiktoken; the scorecard counts with the same encoding.
-async function loadO200k() {
+async function loadO200k(command) {
   try {
     const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base');
     return { name: 'o200k', count: countTokens };
   } catch (err) {
-    if (err.code === 'ERR_MODULE_NOT_FOUND' && /gpt-tokenizer/.test(err.message)) throw new FatalError(TOKENIZER_INSTALL);
+    if (err.code === 'ERR_MODULE_NOT_FOUND' && /gpt-tokenizer/.test(err.message)) throw new FatalError(tokenizerInstall(command));
     throw err;
   }
+}
+
+// --tokenizer for lint and diff: undefined means the estimate.
+async function tokenizerFor(command, name) {
+  if (!TOKENIZERS.includes(name)) throw new UsageError(`--tokenizer must be one of ${TOKENIZERS.join(', ')} (got "${name}")`);
+  return name === 'o200k' ? loadO200k(command) : undefined;
 }
 
 const runLint = (argv) => runCommand('lint', argv, {
@@ -351,7 +358,6 @@ const runLint = (argv) => runCommand('lint', argv, {
     'time-sensitive': { type: 'string', multiple: true, default: [] },
   },
 }, async ({ values, config, failOn, format, timeout }) => {
-  if (!TOKENIZERS.includes(values.tokenizer)) throw new UsageError(`--tokenizer must be one of ${TOKENIZERS.join(', ')} (got "${values.tokenizer}")`);
   const budget = {};
   for (const [flag, key] of [['max-tokens', 'maxTokens'], ['max-tool-tokens', 'maxToolTokens']]) {
     if (values[flag] === undefined) continue;
@@ -359,7 +365,7 @@ const runLint = (argv) => runCommand('lint', argv, {
     if (!Number.isInteger(n) || n <= 0) throw new UsageError(`--${flag} must be a whole number of tokens above 0 (got "${values[flag]}")`);
     budget[key] = n;
   }
-  const tokenizer = values.tokenizer === 'o200k' ? await loadO200k() : undefined;
+  const tokenizer = await tokenizerFor('lint', values.tokenizer);
   const { tools, server, hasTools } = await withServer(config, timeout, (s) => s);
   const timeSensitive = [...new Set(values['time-sensitive'].flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean))];
   const findings = lintTools(tools, {}, { ...budget, tokenizer, timeSensitive });
@@ -557,16 +563,35 @@ const runSnapshot = (argv) => runCommand('snapshot', argv, {
 const DIFF_LABEL = { breaking: paint('31;1', 'breaking'), warn: paint('33', 'warn    '), info: paint('2', 'info    ') };
 const diffSummary = (c) => `${c.breaking} breaking, ${plural(c.warn, 'warning')}, ${c.info} info`;
 
+// The change in the tool list's tokens, and the tools behind most of it. No lines when nothing changed.
+function diffSizeLines(size, largest = 5) {
+  if (!size.change && !size.tools.length) return [];
+  const k = (n) => `${size.tokenizer ? '' : '~'}${n.toLocaleString('en-US')}`;
+  const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('en-US')}`;
+  const percent = size.before > 0 ? `, ${signed(Math.round((size.change / size.before) * 100))}%` : '';
+  const lines = [`Tool list: ${k(size.before)} → ${k(size.after)} ${size.tokenizer ? `${size.tokenizer} ` : ''}tokens (${signed(size.change)}${percent})`];
+  if (size.tools.length) {
+    const each = size.tools.slice(0, largest).map((t) => `${t.name} ${signed(t.change)}${t.before === 0 ? ' (new)' : t.after === 0 ? ' (removed)' : ''}`);
+    const more = size.tools.length - each.length;
+    lines.push(`Per tool: ${each.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+  }
+  return lines;
+}
+
 const runDiff = (argv) => runCommand('diff', argv, {
   failLevels: [...DIFF_LEVELS, 'never'],
-  options: { lock: { type: 'string', default: DEFAULT_LOCKFILE } },
+  options: { lock: { type: 'string', default: DEFAULT_LOCKFILE }, tokenizer: { type: 'string', default: 'estimate' } },
 }, async ({ values, config, failOn, format, timeout }) => {
   const file = values.lock;
   if (!existsSync(file)) throw new UsageError(`No lockfile at ${file}. Create one with "mcp-master-tester snapshot" and the same server options, and commit it.`);
   let lock;
   try { lock = parseLockfile(readFileSync(file, 'utf8')); } catch (err) { throw new UsageError(`${file} is ${err.message}`); }
+  const tokenizer = await tokenizerFor('diff', values.tokenizer);
   const { tools, server } = await withServer(config, timeout, (s) => s);
-  const changes = diffTools(lock, snapshotTools(tools, server));
+  const now = snapshotTools(tools, server);
+  const changes = diffTools(lock, now);
+  const tokens = diffSize(lock, now, tokenizer); // for information: it never changes the exit code
+  const tokenLines = diffSizeLines(tokens);
   const counts = { breaking: 0, warn: 0, info: 0 };
   for (const c of changes) counts[c.sev]++;
   const worst = failOn === 'never' ? -1 : DIFF_LEVELS.indexOf(failOn);
@@ -574,10 +599,12 @@ const runDiff = (argv) => runCommand('diff', argv, {
   const before = Object.keys(lock.tools).length;
 
   if (format === 'json') {
-    console.log(JSON.stringify({ server: serverJson(server), transport: config.transport, lockfile: file, tools: { before, after: tools.length }, counts, failOn, passed: !failed, changes }, null, 2));
+    console.log(JSON.stringify({ server: serverJson(server), transport: config.transport, lockfile: file, tools: { before, after: tools.length }, counts, failOn, passed: !failed, changes, tokens }, null, 2));
   } else if (format === 'github') {
     const kind = { breaking: 'error', warn: 'warning', info: 'notice' };
     for (const c of changes) console.log(ghAnnotation(kind[c.sev], `MCP diff: ${c.target}`, c.msg));
+    // Its own title, so the action's summary doesn't count it as a finding.
+    if (tokenLines.length) console.log(ghAnnotation('notice', 'MCP diff tokens', `${tokenLines.join('. ')}.`));
     console.log(`MCP diff: ${changes.length ? diffSummary(counts) : 'no changes'}. Failing on: ${failOn}.`);
   } else {
     console.log(header('diff', server, tools.length, config));
@@ -585,7 +612,8 @@ const runDiff = (argv) => runCommand('diff', argv, {
     const width = Math.min(40, Math.max(0, ...changes.map((c) => c.target.length)));
     for (const c of changes) console.log(`  ${DIFF_LABEL[c.sev]}  ${c.target.padEnd(width)}  ${c.msg}`);
     if (changes.length) console.log('');
-    if (!changes.length) console.log(`${paint('32;1', '✔ passed')}: no changes since ${file}.`);
+    if (tokenLines.length) console.log(`${tokenLines.join('\n')}\n`);
+    if (!changes.length) console.log(`${paint('32;1', '✔ passed')}: no ${tokenLines.length ? 'graded ' : ''}changes since ${file}.`);
     else console.log(`${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${diffSummary(counts)}. Failing on: ${failOn}.`);
     if (changes.length) console.log(`If these changes are intended, update the lockfile with "mcp-master-tester snapshot" and commit it.`);
   }

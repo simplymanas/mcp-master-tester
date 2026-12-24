@@ -417,10 +417,19 @@ test('diff: no changes pass; additions pass; removals fail; --fail-on sets the b
     const same = await run('diff', '--lock', lock, '--', 'node', smokeFixture);
     assert.equal(same.code, 0);
     assert.match(same.stdout, /no changes since/);
+    assert.doesNotMatch(same.stdout, /Tool list:|Per tool:/);
+    const sameGh = await run('diff', '--lock', lock, '--format', 'github', '--', 'node', smokeFixture);
+    assert.doesNotMatch(sameGh.stdout, /::notice/);
 
     const added = await run('diff', '--lock', lock, '--', 'node', smokeFixture, 'broken');
     assert.equal(added.code, 0, 'new tools are not breaking');
     assert.match(added.stdout, /info\s+get_report\s+new tool/);
+    assert.match(added.stdout, /^Tool list: ~[\d,]+ → ~[\d,]+ tokens \(\+[\d,]+, \+\d+%\)$/m);
+    assert.match(added.stdout, /^Per tool: .*get_report \+[\d,]+ \(new\)/m);
+    const exact = await run('diff', '--lock', lock, '--tokenizer', 'o200k', '--', 'node', smokeFixture, 'broken');
+    assert.match(exact.stdout, /^Tool list: [\d,]+ → [\d,]+ o200k tokens /m);
+    const unknown = await run('diff', '--lock', lock, '--tokenizer', 'tiktoken', '--', 'node', smokeFixture);
+    assert.deepEqual([unknown.code, /--tokenizer must be one of estimate, o200k/.test(unknown.stderr)], [2, true]);
     assert.equal((await run('diff', '--lock', lock, '--fail-on', 'info', '--', 'node', smokeFixture, 'broken')).code, 1);
 
     const removed = await run('diff', '--lock', lock, '--', 'node', smokeFixture, 'unstructured');
@@ -431,9 +440,12 @@ test('diff: no changes pass; additions pass; removals fail; --fail-on sets the b
     const gh = await run('diff', '--lock', lock, '--format', 'github', '--', 'node', smokeFixture, 'unstructured');
     assert.match(gh.stdout, /^::error title=MCP diff%3A ping_db::tool removed$/m);
     assert.match(gh.stdout, /^MCP diff: 4 breaking, 0 warnings, 1 info\. Failing on: breaking\.$/m);
+    assert.equal(gh.stdout.match(/^::notice title=MCP diff tokens::Tool list: ~[\d,]+ → ~[\d,]+ tokens \(−[\d,]+, −\d+%25\)\. Per tool: .*\(removed\).*\.$/gm)?.length, 1);
 
     const js = JSON.parse((await run('diff', '--lock', lock, '--format', 'json', '--', 'node', smokeFixture, 'unstructured')).stdout);
     assert.deepEqual([js.passed, js.counts, js.tools], [false, { breaking: 4, warn: 0, info: 1 }, { before: 4, after: 1 }]);
+    assert.equal(js.tokens.change, js.tokens.after - js.tokens.before);
+    assert.ok(js.tokens.change < 0 && js.tokens.tools.some((t) => t.name === 'ping_db' && t.after === 0));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

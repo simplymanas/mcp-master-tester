@@ -1,7 +1,7 @@
 // Unit tests for public/diff.js: the lockfile format and how each kind of change is graded.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshotTools, lockfileText, parseLockfile, diffTools, canonical } from '../public/diff.js';
+import { snapshotTools, lockfileText, parseLockfile, diffTools, diffSize, canonical } from '../public/diff.js';
 
 const tool = (over = {}) => ({
   name: 'get_user',
@@ -102,4 +102,40 @@ test('worth a look: descriptions, annotations, defaults, and changes it cannot c
 test('findings come worst first', () => {
   const list = changes([tool(), tool({ name: 'gone' })], [tool({ description: 'x' }), tool({ name: 'added' })]);
   assert.deepEqual(list.map((c) => c.sev), ['breaking', 'warn', 'info']);
+});
+
+const size = (before, after, tokenizer) => diffSize(snapshotTools(before), snapshotTools(after), tokenizer);
+const names = (s) => s.tools.map((t) => t.name);
+
+test('token change: nothing changed, nothing listed', () => {
+  const same = size([tool()], [tool()]);
+  assert.ok(same.before > 0);
+  assert.deepEqual(same, { before: same.before, after: same.before, change: 0, tools: [] });
+});
+
+test('token change: a longer description, a new tool and a removed one', () => {
+  const longer = size([tool(), tool({ name: 'other' })], [tool({ description: 'Reads one user by id. '.repeat(10) }), tool({ name: 'other' })]);
+  assert.ok(longer.change > 0);
+  assert.equal(longer.change, longer.after - longer.before);
+  assert.deepEqual(names(longer), ['get_user']);
+  assert.equal(longer.tools[0].change, longer.tools[0].after - longer.tools[0].before);
+
+  const added = size([tool()], [tool(), tool({ name: 'new' })]);
+  assert.deepEqual([names(added), added.tools[0].before, added.tools[0].change], [['new'], 0, added.tools[0].after]);
+  const removed = size([tool(), tool({ name: 'old' })], [tool()]);
+  assert.deepEqual([names(removed), removed.tools[0].after, removed.tools[0].change], [['old'], 0, -removed.tools[0].before]);
+  assert.equal(size([], [tool()]).before, 0);
+});
+
+test('token change: biggest change first, either way, then by name', () => {
+  const t = (name, length) => tool({ name, description: 'x'.repeat(length) });
+  const s = size([t('small', 10), t('shrinks', 900), t('b', 10), t('a', 10)], [t('small', 30), t('shrinks', 10), t('b', 210), t('a', 210)]);
+  assert.deepEqual(names(s), ['shrinks', 'a', 'b', 'small']);
+});
+
+test('token change: a tokenizer counts both sides and is named', () => {
+  const s = size([tool({ description: 'ab' })], [tool({ description: 'abcde' })], { name: 'fake', count: (text) => text.length });
+  assert.equal(s.tokenizer, 'fake');
+  assert.equal(s.change, 3);
+  assert.deepEqual(s.tools.map((t) => t.change), [3]);
 });
