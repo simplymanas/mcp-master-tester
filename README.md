@@ -1,6 +1,7 @@
 # MCP Master Tester
 
 [![npm version](https://img.shields.io/npm/v/mcp-master-tester.svg)](https://www.npmjs.com/package/mcp-master-tester)
+[![npm downloads](https://img.shields.io/npm/dm/mcp-master-tester.svg)](https://www.npmjs.com/package/mcp-master-tester)
 [![CI](https://github.com/simplymanas/mcp-master-tester/actions/workflows/ci.yml/badge.svg)](https://github.com/simplymanas/mcp-master-tester/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
