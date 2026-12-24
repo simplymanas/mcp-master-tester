@@ -6,7 +6,7 @@
 // Pure functions with no DOM or SDK access. The caller passes in `call(name, args)`, so the browser
 // (app.js), the command line (cli.js) and the unit tests (test/smoke.test.js) share one implementation.
 
-import { resultChars, readOnlyDoubt, BIG_RESULT_CHARS, approxTokens } from './lint.js';
+import { resultSize, resultChars, readOnlyDoubt, BIG_RESULT_CHARS, approxTokens } from './lint.js';
 import { scanResult } from './hidden.js';
 
 export const NOT_READ_ONLY = 'not marked read-only';
@@ -121,9 +121,10 @@ const oneLine = (text, max = 160) => { const t = String(text ?? '').replace(/\s+
  * Judge one call.
  * @param {object} item     an entry from planSmoke() with run: true
  * @param {object} outcome  { ok: true, result, ms } or { ok: false, error, code, ms }
+ * @param {{maxResultTokens?: number, tokenizer?: object}} [budget]  per tool result
  * @returns {{status: 'pass'|'warn'|'fail'|'skip', msg: string}}
  */
-export function judge(item, outcome) {
+export function judge(item, outcome, { maxResultTokens, tokenizer } = {}) {
   const madeUp = item.source === 'made-up';
   const forArgs = madeUp ? ` for the made-up ${item.made.map((n) => `"${n}"`).join(', ') || 'arguments'}` : '';
 
@@ -139,6 +140,12 @@ export function judge(item, outcome) {
   }
 
   const result = outcome.result ?? {};
+  const chars = tokenizer ? undefined : resultChars(result);
+  const tokens = tokenizer ? resultSize(result, tokenizer.count) : Math.round(chars / 4);
+  const size = () => tokenizer ? `${tokens.toLocaleString('en-US')} ${tokenizer.name}` : `~${approxTokens(chars)}`;
+  if (maxResultTokens !== undefined && tokens > maxResultTokens) {
+    return { status: 'fail', msg: `answered with ${size()} tokens of output, over the budget of ${maxResultTokens}` };
+  }
   if (result.isError) {
     const text = oneLine((result.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join(' ')) || 'no message';
     return madeUp
@@ -147,8 +154,9 @@ export function judge(item, outcome) {
   }
   const [hidden] = scanResult(result);
   if (hidden) return { status: 'warn', msg: `the result ${hidden.msg}` };
-  const chars = resultChars(result);
-  if (chars > BIG_RESULT_CHARS) return { status: 'warn', msg: `answered with ~${approxTokens(chars)} tokens of output: cap it, paginate or summarize` };
+  if (maxResultTokens === undefined && (tokenizer ? tokens > BIG_RESULT_CHARS / 4 : chars > BIG_RESULT_CHARS)) {
+    return { status: 'warn', msg: `answered with ${size()} tokens of output: cap it, paginate or summarize` };
+  }
   return { status: 'pass', msg: '' };
 }
 
@@ -157,9 +165,10 @@ export function judge(item, outcome) {
  * @param {object[]} plan  from planSmoke()
  * @param {(name: string, args: object) => Promise<object>} call  resolves to an outcome (see judge); never rejects
  * @param {(result: object, index: number) => void} [onResult]  called as each tool finishes
+ * @param {object} [budget]  passed to judge()
  * @returns {Promise<{tool: string, status: string, msg: string, ms?: number, args?: object, source?: string}[]>}
  */
-export async function runSmoke(plan, call, onResult = () => {}) {
+export async function runSmoke(plan, call, onResult = () => {}, budget = {}) {
   const results = [];
   let closedDuring = null;
   for (const item of plan) {
@@ -170,7 +179,7 @@ export async function runSmoke(plan, call, onResult = () => {}) {
       result = { tool: item.tool, status: 'skip', msg: `not run: the server connection closed during "${closedDuring}"` };
     } else {
       const outcome = await call(item.tool, item.args);
-      result = { tool: item.tool, ...judge(item, outcome), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
+      result = { tool: item.tool, ...judge(item, outcome, budget), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
       if (!outcome.ok && connectionClosed(outcome)) closedDuring = item.tool;
     }
     results.push(result);

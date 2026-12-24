@@ -50,8 +50,12 @@ inputs:
     description: Token budget for any one tool definition. lint fails when a tool grows past it.
     required: false
     default: ''
+  max-result-tokens:
+    description: Token budget for each smoke test result. Larger results fail.
+    required: false
+    default: ''
   tokenizer:
-    description: How lint and diff count tokens. estimate (characters / 4) or o200k (OpenAI's tokenizer, exact).
+    description: How lint, smoke and diff count tokens. estimate (characters / 4) or o200k (OpenAI's tokenizer, exact).
     required: false
     default: estimate
   time-sensitive-tools:
@@ -204,6 +208,7 @@ runs:
         MMT_LINT_FAIL_ON: ${{ inputs.lint-fail-on }}
         MMT_MAX_TOKENS: ${{ inputs.max-tokens }}
         MMT_MAX_TOOL_TOKENS: ${{ inputs.max-tool-tokens }}
+        MMT_MAX_RESULT_TOKENS: ${{ inputs.max-result-tokens }}
         MMT_TOKENIZER: ${{ inputs.tokenizer }}
         MMT_TIME_SENSITIVE_TOOLS: ${{ inputs.time-sensitive-tools }}
         MMT_SMOKE_FAIL_ON: ${{ inputs.smoke-fail-on }}

@@ -200,3 +200,10 @@ test('the action stops with exit 2 on bad inputs or a server that will not start
   assert.match(missing.summary, /### MCP lint: could not run/);
   assert.equal(missing.output, 'lint=error\nsmoke=skipped\ndiff=skipped\neval=skipped\nregistry=skipped\nspec=skipped\n');
 });
+
+test('the smoke result budget and tokenizer reach smoke without a lint run', () => {
+  const env = { MMT_COMMAND: 'node s.js', MMT_CHECKS: 'smoke', MMT_MAX_RESULT_TOKENS: '8', MMT_TOKENIZER: 'o200k' };
+  assert.deepEqual(planRuns(env)[0].argv, ['smoke', '--format', 'github', '--timeout', '30000', '--fail-on', 'fail',
+    '--max-result-tokens', '8', '--tokenizer', 'o200k', '--', 'node', 's.js']);
+  assert.throws(() => planRuns({ ...env, MMT_MAX_RESULT_TOKENS: '-1' }), /max-result-tokens must be a whole number/);
+});
