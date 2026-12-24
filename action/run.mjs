@@ -75,20 +75,24 @@ export function planRuns(env, { exists = existsSync } = {}) {
   const tail = (opts) => [...opts, ...server];
 
   const runs = [];
-  if (wanted.includes('lint')) {
+  function budgetArgs(flags) {
     const budget = [];
-    for (const [name, flag] of [['MAX_TOKENS', '--max-tokens'], ['MAX_TOOL_TOKENS', '--max-tool-tokens']]) {
+    for (const [name, flag] of flags) {
       const v = get(name);
       if (!v) continue;
       if (!/^[1-9]\d*$/.test(v)) throw new InputError(`${name.toLowerCase().replace(/_/g, '-')} must be a whole number of tokens above 0 (got "${v}")`);
       budget.push(flag, v);
     }
-    budget.push(...tokenizerArgs());
+    return [...budget, ...tokenizerArgs()];
+  }
+  if (wanted.includes('lint')) {
+    const budget = budgetArgs([['MAX_TOKENS', '--max-tokens'], ['MAX_TOOL_TOKENS', '--max-tool-tokens']]);
     for (const name of items('TIME_SENSITIVE_TOOLS')) budget.push('--time-sensitive', name);
     runs.push({ check: 'lint', argv: ['lint', ...common, '--fail-on', oneOf('LINT_FAIL_ON', LINT_FAIL, 'error'), ...budget, ...tail([])] });
   }
   if (wanted.includes('smoke')) {
     const opts = ['--fail-on', oneOf('SMOKE_FAIL_ON', SMOKE_FAIL, 'fail')];
+    opts.push(...budgetArgs([['MAX_RESULT_TOKENS', '--max-result-tokens']]));
     for (const t of items('TOOLS')) opts.push('--tool', t);
     for (const s of items('SKIP')) opts.push('--skip', s);
     if (bool('ALL')) opts.push('--all');

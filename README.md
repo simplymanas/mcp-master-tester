@@ -238,7 +238,8 @@ A remote server, with only lint, failing on warnings:
 | `lockfile`, `diff-fail-on` | For `diff`: the lockfile (default `mcp-tools.lock.json`), and `breaking` (default), `warn`, `info` or `never` |
 | `lint-fail-on` | `error` (default), `warn`, `info` or `never` |
 | `max-tokens`, `max-tool-tokens` | A [token budget](#token-budget) for the whole tool list, and for any one tool. lint fails when either is exceeded. |
-| `tokenizer` | How lint counts tokens: `estimate` (default, characters / 4) or `o200k` (OpenAI's tokenizer, exact). |
+| `max-result-tokens` | Fail smoke when any one tool result exceeds this token budget. |
+| `tokenizer` | How lint, smoke and diff count tokens: `estimate` (default, characters / 4) or `o200k` (OpenAI's tokenizer, exact). |
 | `smoke-fail-on` | `fail` (default), `warn`, `skip` or `never` |
 | `tools` | Smoke-test only these tools, comma- or newline-separated, read-only or not. The safest way to choose what runs. |
 | `skip`, `all`, `args` | Leave tools out; also run tools that aren't clearly read-only; a JSON file of arguments. As in the [smoke test](#smoke-test-in-ci). |
@@ -398,6 +399,7 @@ npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 | `--tool <name>` | Run only this tool (repeatable), read-only or not. The safest way to choose what runs. |
 | `--skip <name>` | Leave this tool out (repeatable). With `--fail-on skip`, this is how you list the skips you expect. |
 | `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` |
+| `--max-result-tokens <n>` | Fail when a result exceeds this many tokens. Without a limit, smoke warns above about 10,000 tokens. Use `--tokenizer o200k` for exact counts instead of the default characters / 4 estimate. |
 | `--print-args` | Print the arguments that would be sent, and run nothing |
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |
 | `--timeout <ms>` | How long each tool may take (default 30000) |

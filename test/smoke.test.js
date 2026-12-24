@@ -232,3 +232,23 @@ test('runSmoke: a held-back tool is never called, and counts as untested', async
   assert.equal(smokeFailed(results, 'fail'), false);
   assert.equal(smokeFailed(results, 'skip'), true);
 });
+
+test('result budget: equality passes, larger results fail and an explicit budget replaces the warning', () => {
+  const item = { source: 'schema' };
+  const result = ok({ content: [{ type: 'text', text: 'abcd' }, { type: 'resource', resource: { text: 'efgh' } }] });
+  assert.equal(judge(item, result, { maxResultTokens: 2 }).status, 'pass');
+  assert.equal(judge(item, result, { maxResultTokens: 1 }).status, 'fail');
+  const big = ok({ content: [{ type: 'text', text: 'x'.repeat(BIG_RESULT_CHARS + 8) }] });
+  assert.equal(judge(item, big, { maxResultTokens: 12000 }).status, 'pass');
+  const tokenizer = { name: 'test', count: (s) => s.length };
+  assert.equal(judge(item, result, { maxResultTokens: 7, tokenizer }).status, 'fail');
+  assert.equal(judge(item, ok({ structuredContent: { a: 1 } }), { maxResultTokens: 6, tokenizer }).status, 'fail');
+});
+
+test('an oversized error result exceeds the budget even for made-up arguments', () => {
+  const error = ok({ isError: true, content: [{ type: 'text', text: 'x'.repeat(12345) }] });
+  const tokenizer = { name: 'o200k', count: (s) => s.length };
+  const result = judge({ source: 'made-up', made: ['id'] }, error, { maxResultTokens: 1000, tokenizer });
+  assert.equal(result.status, 'fail');
+  assert.match(result.msg, /12,345 o200k tokens of output, over the budget of 1000/);
+});
