@@ -284,6 +284,31 @@ test('request bodies: bad JSON, not an object, too large, and unknown routes get
   assert.equal((await api('/info', undefined, 'GET')).status, 200, 'the server is still up');
 });
 
+test('tools/call sends a new trace id in _meta with each call and returns it, also when the call fails', async () => {
+  const { json: s } = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [path.join(root, 'test/fixtures/meta-server.js')] });
+  const id = s.result.id;
+  const call = async (body) => (await api(`/sessions/${id}/tools/call`, body)).json;
+
+  const first = await call({ name: 'echo_meta' });
+  const { traceparent, progressToken } = JSON.parse(first.result.content[0].text);
+  assert.match(traceparent, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+  assert.equal(traceparent.split('-')[1], first.traceId);
+  assert.notEqual(progressToken, undefined, 'the SDK still adds its progress token');
+
+  const second = await call({ name: 'echo_meta' });
+  assert.notEqual(second.traceId, first.traceId);
+
+  const failed = await call({ name: 'fail' });
+  assert.equal(failed.ok, false);
+  assert.ok(failed.error.includes(`00-${failed.traceId}-`), failed.error);
+
+  const off = await call({ name: 'echo_meta', trace: false });
+  assert.equal(JSON.parse(off.result.content[0].text).traceparent, undefined);
+  assert.equal(off.traceId, undefined);
+
+  await api(`/sessions/${id}`, undefined, 'DELETE');
+});
+
 // ---------- MCP 2026-07-28 ----------
 
 const modernFixture = path.join(root, 'test/fixtures/modern-server.js');
