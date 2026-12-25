@@ -4,9 +4,22 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-25
+
+Four of the five changes in this release came from contributors. Thank you.
+
 ### Added
 
-- **A trace id with each tool call in the web UI.** It is sent in `_meta` as `traceparent` (W3C trace context) and shown in the call history with a copy button, so a failed call can be found in the server's own logs. Untick **trace id** next to the timeout for a server that rejects unknown `_meta` keys.
+- **`diff` shows the token change** (#99, by @Aacosta-d). Below the list of changes, two lines say what the change costs on every request: the tool list's total before and after, and the tools that grew or shrank the most. They are for information and never fail the run. They are counted on the fields the lockfile keeps, so the total can differ slightly from lint's; `--tokenizer o200k` counts them exactly, as in `lint`.
+- **`smoke --max-result-tokens <n>`: a budget for each tool result** (#110, by @k48561276-a11y). A result over the budget fails, even when it is an error result, so a tool can't flood the context by failing. Without the flag, the warning above about 10,000 tokens stays as it was. `--tokenizer o200k` counts exactly, as in `lint` and `diff`. In the GitHub Action, the new `max-result-tokens` input does the same, and `tokenizer` now applies to smoke too.
+- **`smoke --args` takes several argument sets per tool** (#114, by @XorDu). Give a tool an array of argument objects and it runs once per set, shown as `search #1`, `search #2` in text and GitHub output. JSON output keeps the real tool name in `tool` and adds `label`. `--print-args` still prints one set per tool.
+- **A trace id with each tool call in the web UI** (#115, by @blazze-dev). It is sent in `_meta` as `traceparent` (W3C trace context) and shown in the call history with a copy button, so a failed call can be found in the server's own logs. Untick **trace id** next to the timeout for a server that rejects unknown `_meta` keys.
+
+### Changed
+
+- The smoke message for a result over the budget writes the budget with thousands separators, like the token count next to it.
+- When the server crashes partway through a tool's argument sets, the list of untested tools names that tool once.
+- The README's install-size table is measured again for 1.16.0: 15 packages and 22 MB, up from 14 and 18 MB, because MCP SDK 2.6 depends on the OpenTelemetry API. MCP Master Tester's own code is a 124 kB download.
 
 ## [1.15.0] - 2026-12-06
 
@@ -332,7 +345,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...v1.14.0
 [1.13.2]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.1...v1.13.2

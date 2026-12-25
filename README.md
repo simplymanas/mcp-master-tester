@@ -112,16 +112,16 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.15.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.16.0 | MCP Inspector 2.15.0 |
 |---|---|---|
 | Runtime dependencies | 1 | 22 |
-| Packages installed | 14 | 121 |
-| Size on disk after install | 18 MB | 100 MB |
-| The package itself, unpacked | 392 kB | 6.6 MB |
+| Packages installed | 15 | 121 |
+| Size on disk after install | 22 MB | 100 MB |
+| The package itself, unpacked | 401 kB | 6.6 MB |
 
-Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-06 (from the 1.15.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
+Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-25 (from the 1.16.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 122 kB download.
+- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 22 MB is the SDK and the libraries it uses (the schema library, and since SDK 2.6 the OpenTelemetry API); this project's code is a 124 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.

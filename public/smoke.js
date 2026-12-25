@@ -154,7 +154,7 @@ export function judge(item, outcome, { maxResultTokens, tokenizer } = {}) {
   const tokens = tokenizer ? resultSize(result, tokenizer.count) : Math.round(chars / 4);
   const size = () => tokenizer ? `${tokens.toLocaleString('en-US')} ${tokenizer.name}` : `~${approxTokens(chars)}`;
   if (maxResultTokens !== undefined && tokens > maxResultTokens) {
-    return { status: 'fail', msg: `answered with ${size()} tokens of output, over the budget of ${maxResultTokens}` };
+    return { status: 'fail', msg: `answered with ${size()} tokens of output, over the budget of ${maxResultTokens.toLocaleString('en-US')}` };
   }
   if (result.isError) {
     const text = oneLine((result.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join(' ')) || 'no message';
@@ -209,7 +209,12 @@ export function countSmoke(results) {
  * tool that took the server down, and so on. A pass says nothing about these.
  */
 export function untestedTools(results) {
-  return results.filter((r) => r.status === 'skip' && r.msg !== SKIPPED_ON_REQUEST && r.msg !== NOT_SELECTED);
+  const seen = new Set();
+  return results.filter((r) => {
+    if (r.status !== 'skip' || r.msg === SKIPPED_ON_REQUEST || r.msg === NOT_SELECTED || seen.has(r.tool)) return false;
+    seen.add(r.tool);
+    return true;
+  });
 }
 
 /**
