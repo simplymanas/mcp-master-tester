@@ -1,7 +1,7 @@
 // Unit tests for public/evals.js: the cases file, the tool list sent to the model, and grading.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from '../public/evals.js';
+import { parseCases, unknownTools, toApiTools, checkCallArgs, judgeCase, countEval, countUnknownArgs, passRate, mixUps, caseLabel, parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from '../public/evals.js';
 
 const toolUse = (name, input = {}) => ({ stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: '' }, { type: 'tool_use', id: 't1', name, input }] });
 const text = (s) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: s }] });
@@ -122,4 +122,62 @@ test('differences: cases where runs disagree', () => {
   const r = (status, chose = null) => ({ status, chose });
   const runs = [{ results: [r('pass', 'a'), r('fail', 'b'), r('fail', 'b'), r('pass', 'a')] }, { results: [r('pass', 'a'), r('fail', 'c'), r('fail', 'b'), r('fail', 'z')] }];
   assert.deepEqual(differences(runs).map((d) => d.i), [1, 3]);
+});
+
+test('checkCallArgs: required, type (including integer and array types), enum (strict), and unknown params', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      city: { type: 'string', enum: ['Pune', 'Oslo'] },
+      days: { type: 'integer' },
+      note: { type: ['string', 'null'] },
+      ratio: { type: 'number' },
+      dryRun: { type: 'boolean' },
+      tags: { type: 'array' },
+      meta: { type: 'object' },
+      choice: { enum: [{ a: 1 }, [2, 3]] },
+    },
+    required: ['city', 'days'],
+  };
+
+  assert.deepEqual(checkCallArgs({ city: 'Pune', days: 3, note: null, ratio: 1.5, dryRun: false, tags: [], meta: {}, choice: { a: 1 } }, schema), { errors: [], unknown: [] });
+  assert.deepEqual(checkCallArgs(null, schema).errors, ['"city" is required', '"days" is required']);
+  assert.deepEqual(checkCallArgs({ city: 'pune', days: 1.5, note: 42, tags: 'x' }, schema).errors, [
+    '"city" was "pune" (expected one of "Pune", "Oslo")',
+    '"days" was number 1.5 (expected integer)',
+    '"note" was number 42 (expected string or null)',
+    '"tags" was string "x" (expected array)',
+  ]);
+  assert.deepEqual(checkCallArgs({ city: 'Pune', days: 2, choice: { a: 2 } }, schema).errors, ['"choice" was {"a":2} (expected one of {"a":1}, [2,3])']);
+  assert.deepEqual(checkCallArgs({ city: 'Pune', days: 2, units: 'C', extra: true }, schema), { errors: [], unknown: ['units', 'extra'] });
+  assert.deepEqual(checkCallArgs({ anything: 1 }, { type: 'object' }), { errors: [], unknown: [] }, 'unconstrained schema without properties skips unknown warning');
+  assert.deepEqual(checkCallArgs({ anything: 1 }, { type: 'object', additionalProperties: false }), { errors: [], unknown: ['anything'] });
+});
+
+test('judgeCase: validates chosen tool inputSchema and reports invented params separately', () => {
+  const weatherSchema = {
+    type: 'object',
+    properties: {
+      city: { type: 'string', enum: ['Pune', 'Oslo'] },
+      days: { type: 'integer' },
+    },
+    required: ['city'],
+  };
+  const schemas = new Map([['get_weather', weatherSchema]]);
+  const c = one({ prompt: 'Weather in Pune?', expect: 'get_weather' });
+
+  const warned = judgeCase(c, toolUse('get_weather', { city: 'Pune', metric: true, bogus: 1 }), new Map(), schemas);
+  assert.deepEqual(warned, { status: 'pass', chose: 'get_weather', args: { city: 'Pune', metric: true, bogus: 1 }, unknownArgs: ['metric', 'bogus'], msg: 'called "get_weather"' });
+
+  const missing = judgeCase(c, toolUse('get_weather', {}), new Map(), schemas);
+  assert.equal(missing.status, 'fail');
+  assert.match(missing.msg, /"city" is required/);
+
+  const badEnum = judgeCase(c, toolUse('get_weather', { city: 'pune', days: '3', extra: 1 }), new Map(), schemas);
+  assert.equal(badEnum.status, 'fail');
+  assert.deepEqual(badEnum.unknownArgs, ['extra']);
+  assert.match(badEnum.msg, /"city" was "pune" \(expected one of "Pune", "Oslo"\)/);
+  assert.match(badEnum.msg, /"days" was string "3" \(expected integer\)/);
+
+  assert.equal(countUnknownArgs([warned, missing, badEnum]), 3);
 });

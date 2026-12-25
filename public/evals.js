@@ -89,6 +89,70 @@ function sameValue(expected, actual) {
   return expected === actual;
 }
 
+// Strict deep equality for JSON Schema enum checks (case-sensitive).
+function strictEqual(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => strictEqual(v, b[i]));
+  if (isObject(a) && isObject(b)) {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && strictEqual(a[k], b[k]));
+  }
+  return false;
+}
+
+function matchesType(value, type) {
+  if (type === 'null') return value === null;
+  if (type === 'array') return Array.isArray(value);
+  if (type === 'object') return isObject(value);
+  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);
+  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (type === 'string' || type === 'boolean') return typeof value === type;
+  return true;
+}
+
+const jsonType = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+
+/**
+ * Checks a tool call's arguments against the tool's inputSchema.
+ * Missing required parameters, wrong types, and enum mismatches are errors;
+ * parameter names absent from `properties` are returned separately as `unknown` warnings.
+ */
+export function checkCallArgs(args, schema) {
+  const errors = [];
+  const unknown = [];
+  if (!isObject(schema)) return { errors, unknown };
+  const actual = isObject(args) ? args : {};
+  const props = isObject(schema.properties) ? schema.properties : null;
+
+  for (const req of Array.isArray(schema.required) ? schema.required : []) {
+    if (typeof req === 'string' && (!Object.hasOwn(actual, req) || actual[req] === undefined)) {
+      errors.push(`"${req}" is required`);
+    }
+  }
+  if (props || schema.additionalProperties === false) {
+    for (const k of Object.keys(actual)) {
+      if (!props || !Object.hasOwn(props, k)) unknown.push(k);
+    }
+  }
+  if (props) {
+    for (const [k, prop] of Object.entries(props)) {
+      if (!Object.hasOwn(actual, k) || actual[k] === undefined || !isObject(prop)) continue;
+      const v = actual[k];
+      if (prop.type !== undefined) {
+        const types = Array.isArray(prop.type) ? prop.type : [prop.type];
+        if (types.length && !types.some((t) => matchesType(v, t))) {
+          errors.push(`"${k}" was ${jsonType(v)} ${short(json(v), 40)} (expected ${types.join(' or ')})`);
+          continue;
+        }
+      }
+      if (Array.isArray(prop.enum) && !prop.enum.some((e) => strictEqual(v, e))) {
+        errors.push(`"${k}" was ${short(json(v), 40)} (expected one of ${prop.enum.map(json).join(', ')})`);
+      }
+    }
+  }
+  return { errors, unknown };
+}
+
 const short = (s, max = 80) => {
   const flat = String(s).replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -159,9 +223,9 @@ export function differences(runs) {
 
 /**
  * Grades one case from the model's response (a Messages API message).
- * @returns {{status: 'pass'|'fail'|'error', chose: string|null, args: object|null, msg: string}}
+ * @returns {{status: 'pass'|'fail'|'error', chose: string|null, args: object|null, unknownArgs?: string[], msg: string}}
  */
-export function judgeCase(c, response, fromApi = new Map()) {
+export function judgeCase(c, response, fromApi = new Map(), schemas = null) {
   if (response?.stop_reason === 'refusal') return { status: 'error', chose: null, args: null, msg: 'the model declined the request' };
   const content = Array.isArray(response?.content) ? response.content : [];
   const use = content.find((b) => b.type === 'tool_use');
@@ -180,12 +244,16 @@ export function judgeCase(c, response, fromApi = new Map()) {
   }
   if (!c.expect.includes(chose)) return { status: 'fail', chose, args, msg: `called "${chose}", expected ${listOf(c.expect)}` };
 
-  const wrong = Object.entries(c.args ?? {}).filter(([k, v]) => !sameValue(v, args?.[k]));
-  if (wrong.length) {
-    const what = wrong.map(([k, v]) => (args?.[k] === undefined ? `"${k}" was not set (expected ${json(v)})` : `"${k}" was ${short(json(args[k]), 60)} (expected ${json(v)})`));
-    return { status: 'fail', chose, args, msg: `called "${chose}", but ${what.join('; ')}` };
+  const schema = schemas instanceof Map ? schemas.get(chose) : schemas?.[chose];
+  const checked = schema ? checkCallArgs(args, schema) : { errors: [], unknown: [] };
+  const extra = checked.unknown.length ? { unknownArgs: checked.unknown } : {};
+  const wrong = Object.entries(c.args ?? {}).filter(([k, v]) => !sameValue(v, args?.[k]))
+    .map(([k, v]) => (args?.[k] === undefined ? `"${k}" was not set (expected ${json(v)})` : `"${k}" was ${short(json(args[k]), 60)} (expected ${json(v)})`));
+  const problems = [...checked.errors, ...wrong];
+  if (problems.length) {
+    return { status: 'fail', chose, args, ...extra, msg: `called "${chose}", but ${problems.join('; ')}` };
   }
-  return { status: 'pass', chose, args, msg: c.args ? `called "${chose}" with the expected arguments` : `called "${chose}"` };
+  return { status: 'pass', chose, args, ...extra, msg: c.args ? `called "${chose}" with the expected arguments` : `called "${chose}"` };
 }
 
 export function countEval(results) {
@@ -193,6 +261,9 @@ export function countEval(results) {
   for (const r of results) counts[r.status]++;
   return counts;
 }
+
+/** Total invented parameter names reported across a run's results. */
+export const countUnknownArgs = (results) => results.reduce((n, r) => n + (r.unknownArgs?.length ?? 0), 0);
 
 /** Whole-number percentage of cases that passed. */
 export const passRate = (counts) => {
