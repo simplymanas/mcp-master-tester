@@ -195,6 +195,45 @@ test('smoke: --args supplies real arguments, and --print-args writes a file to s
   assert.match(wrong.stdout, /fail\s+find_user\s+\d+ ms\s+returned an error: No user with id "u_404"/);
 });
 
+test('smoke: --args accepts an array of argument sets per tool and labels each result', async () => {
+  const multi = argsFile('multi.json', {
+    get_weather: [{ city: 'Pune' }, { city: 'Oslo' }],
+    find_user: [{ id: 'u_1' }, { id: 'u_404' }],
+  });
+  const text = await run('smoke', '--args', multi, '--', 'node', smokeFixture);
+  assert.equal(text.code, 1);
+  assert.match(text.stdout, /pass\s+get_weather #1\s+\d+ ms/);
+  assert.match(text.stdout, /pass\s+get_weather #2\s+\d+ ms/);
+  assert.match(text.stdout, /pass\s+find_user #1\s+\d+ ms/);
+  assert.match(text.stdout, /fail\s+find_user #2\s+\d+ ms\s+returned an error: No user with id "u_404"/);
+  assert.match(text.stdout, /1 failed, 0 warnings, 4 passed, 1 skipped/);
+
+  const json = await run('smoke', '--format', 'json', '--args', multi, '--', 'node', smokeFixture);
+  assert.equal(json.code, 1);
+  const parsed = JSON.parse(json.stdout);
+  assert.deepEqual(
+    parsed.results.filter((r) => r.tool === 'find_user').map((r) => [r.tool, r.label, r.status]),
+    [['find_user', 'find_user #1', 'pass'], ['find_user', 'find_user #2', 'fail']],
+  );
+  assert.equal(parsed.results.find((r) => r.tool === 'ping_db').label, undefined);
+
+  const github = await run('smoke', '--format', 'github', '--args', multi, '--', 'node', smokeFixture);
+  assert.equal(github.code, 1);
+  assert.match(github.stdout, /^::error title=MCP smoke%3A find_user #2::/m);
+
+  const printed = await run('smoke', '--print-args', '--args', multi, '--', 'node', smokeFixture);
+  assert.equal(printed.code, 0, printed.stderr);
+  assert.deepEqual(JSON.parse(printed.stdout), { ping_db: {}, get_weather: { city: 'Pune' }, find_user: { id: 'u_1' } });
+
+  const empty = await run('smoke', '--args', argsFile('empty.json', { find_user: [] }), '--', 'node', smokeFixture);
+  assert.equal(empty.code, 2);
+  assert.match(empty.stderr, /must not be empty/);
+
+  const badItem = await run('smoke', '--args', argsFile('bad-item.json', { find_user: [{ id: 'u_1' }, 'oops'] }), '--', 'node', smokeFixture);
+  assert.equal(badItem.code, 2);
+  assert.match(badItem.stderr, /every entry for "find_user".*must be a JSON object/);
+});
+
 test('smoke: --all, --tool and --skip choose what runs', async () => {
   const all = await run('smoke', '--all', '--', 'node', smokeFixture);
   assert.match(all.stdout, /pass\s+delete_user/);
