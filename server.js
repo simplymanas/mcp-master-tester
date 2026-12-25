@@ -163,7 +163,7 @@ class Session {
   }
 
   // _meta for a request: on 2026-07-28 the log level chosen in the UI travels with each request, and
-  // a tool call carries its trace id as W3C trace context ("traceparent", the key the spec reserves).
+  // a tool call carries its trace id as W3C trace context ("traceparent", as documented in SEP-414).
   meta(traceId) {
     const _meta = {
       ...(this.modern && this.logLevel && { [LOG_LEVEL_KEY]: this.logLevel }),

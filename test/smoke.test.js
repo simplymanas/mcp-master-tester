@@ -250,7 +250,7 @@ test('an oversized error result exceeds the budget even for made-up arguments', 
   const tokenizer = { name: 'o200k', count: (s) => s.length };
   const result = judge({ source: 'made-up', made: ['id'] }, error, { maxResultTokens: 1000, tokenizer });
   assert.equal(result.status, 'fail');
-  assert.match(result.msg, /12,345 o200k tokens of output, over the budget of 1000/);
+  assert.match(result.msg, /12,345 o200k tokens of output, over the budget of 1,000/);
 });
 
 test('planSmoke: an array of argument sets plans one labelled call per set', () => {
@@ -287,4 +287,11 @@ test('runSmoke: runs each argument set in order and keeps its label on results a
   assert.equal(results[2].status, 'skip');
   assert.equal(results[2].msg, 'not run: the server connection closed during "search #2"');
   assert.deepEqual(countSmoke(results), { pass: 1, warn: 0, fail: 1, skip: 1 });
+});
+
+test('untestedTools: a tool whose argument sets were skipped after a crash is listed once', async () => {
+  const plan = planSmoke([tool('search', { annotations: readOnly })], { given: { search: [{ q: 'boom' }, { q: 'a' }, { q: 'b' }] } });
+  const results = await runSmoke(plan, async () => err('MCP error -32000: Connection closed', -32000));
+  assert.equal(results.filter((r) => r.status === 'skip').length, 2);
+  assert.deepEqual(untestedTools(results).map((r) => r.tool), ['search']);
 });
