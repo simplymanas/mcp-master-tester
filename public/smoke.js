@@ -94,23 +94,33 @@ export function sampleArgs(inputSchema) {
  *          but contradicted by their own name or annotations (see readOnlyDoubt in lint.js)
  *   only:  tool names: run exactly these, read-only or not
  *   skip:  tool names to leave out
- *   given: { [toolName]: args } arguments supplied by the user, used as they are
- * @returns {{tool: string, run: boolean, reason?: string, guarded?: boolean, args?: object, source?: 'given'|'schema'|'made-up', made?: string[]}[]}
+ *   given: { [toolName]: args | args[] } arguments supplied by the user, used as they are
+ * @returns {{tool: string, label?: string, run: boolean, reason?: string, guarded?: boolean, args?: object, source?: 'given'|'schema'|'made-up', made?: string[]}[]}
  *   guarded: true marks a tool held back because it may change data, not because the user left it out
  */
 export function planSmoke(tools, { all = false, only = [], skip = [], given = {} } = {}) {
   const picked = new Set(only);
   const dropped = new Set(skip);
-  return tools.map((t) => {
-    if (dropped.has(t.name)) return { tool: t.name, run: false, reason: SKIPPED_ON_REQUEST };
-    if (picked.size && !picked.has(t.name)) return { tool: t.name, run: false, reason: NOT_SELECTED };
+  return tools.flatMap((t) => {
+    if (dropped.has(t.name)) return [{ tool: t.name, run: false, reason: SKIPPED_ON_REQUEST }];
+    if (picked.size && !picked.has(t.name)) return [{ tool: t.name, run: false, reason: NOT_SELECTED }];
     // readOnlyHint is the server's own word. Without it, or when the tool's name or other annotations
     // contradict it, the tool runs only if the user asks for it.
     const unsure = t.annotations?.readOnlyHint === true ? readOnlyDoubt(t) : NOT_READ_ONLY;
-    if (unsure && !all && !picked.has(t.name)) return { tool: t.name, run: false, reason: unsure, guarded: true };
-    if (Object.hasOwn(given, t.name)) return { tool: t.name, run: true, args: given[t.name], source: 'given', made: [] };
+    if (unsure && !all && !picked.has(t.name)) return [{ tool: t.name, run: false, reason: unsure, guarded: true }];
+    if (Object.hasOwn(given, t.name)) {
+      const sets = Array.isArray(given[t.name]) ? given[t.name] : [given[t.name]];
+      return sets.map((args, i) => ({
+        tool: t.name,
+        ...(sets.length > 1 && { label: `${t.name} #${i + 1}` }),
+        run: true,
+        args,
+        source: 'given',
+        made: [],
+      }));
+    }
     const { args, made } = sampleArgs(t.inputSchema);
-    return { tool: t.name, run: true, args, source: made.length ? 'made-up' : 'schema', made };
+    return [{ tool: t.name, run: true, args, source: made.length ? 'made-up' : 'schema', made }];
   });
 }
 
@@ -176,11 +186,11 @@ export async function runSmoke(plan, call, onResult = () => {}, budget = {}) {
     if (!item.run) {
       result = { tool: item.tool, status: 'skip', msg: item.reason, ...(item.guarded && { guarded: true }) };
     } else if (closedDuring !== null) {
-      result = { tool: item.tool, status: 'skip', msg: `not run: the server connection closed during "${closedDuring}"` };
+      result = { tool: item.tool, ...(item.label && { label: item.label }), status: 'skip', msg: `not run: the server connection closed during "${closedDuring}"` };
     } else {
       const outcome = await call(item.tool, item.args);
-      result = { tool: item.tool, ...judge(item, outcome, budget), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
-      if (!outcome.ok && connectionClosed(outcome)) closedDuring = item.tool;
+      result = { tool: item.tool, ...(item.label && { label: item.label }), ...judge(item, outcome, budget), ms: Math.round(outcome.ms ?? 0), args: item.args, source: item.source };
+      if (!outcome.ok && connectionClosed(outcome)) closedDuring = item.label ?? item.tool;
     }
     results.push(result);
     onResult(result, results.length - 1);
