@@ -35,7 +35,7 @@ const run = (args, env = {}) => new Promise((resolve) => {
 const requests = async () => (await fetch(`${baseUrl}/requests`)).json();
 
 const good = [
-  { prompt: 'Use get_weather {"city": "pune"}', expect: 'get_weather', args: { city: 'Pune' } },
+  { prompt: 'Use get_weather {"city": "Pune"}', expect: 'get_weather', args: { city: 'Pune' } },
   { name: 'small talk', prompt: 'Hello there', expect: null },
   { prompt: 'Is the database up? ping_db', expect: ['ping_db', 'get_weather'] },
 ];
@@ -80,7 +80,7 @@ test('eval: json and github formats', async () => {
   assert.equal(out.effort, 'low');
   assert.deepEqual(out.counts, { pass: 1, fail: 0, error: 1 });
   assert.equal(out.passRate, 50);
-  assert.deepEqual(out.results[0].args, { city: 'pune' });
+  assert.deepEqual(out.results[0].args, { city: 'Pune' });
   assert.equal(out.results[1].msg, 'the model declined the request');
   assert.deepEqual((await requests()).at(-1).body.output_config, { effort: 'low' });
 
@@ -172,4 +172,32 @@ test('eval --with: another server\'s tools as distractors, with and without', as
   const nope = await run(['--cases', casesFile('with-missing.json', good), '--with', path.join(tmp, 'nope.lock.json'), ...server]);
   assert.equal(nope.code, 2);
   assert.match(nope.stderr, /--with: no lockfile at .*nope\.lock\.json/);
+});
+
+test('eval: checks call arguments against inputSchema in text, json, and github output', async () => {
+  const file = casesFile('schema-check.json', [
+    { prompt: 'Use get_weather {"city": "Pune", "region": "MH", "scale": "C"}', expect: 'get_weather', args: { city: 'Pune' } },
+    { prompt: 'Use find_user {}', expect: 'find_user' },
+    { prompt: 'Use get_weather {"city": "pune"}', expect: 'get_weather' },
+  ]);
+
+  const t = await run(['--cases', file, ...server]);
+  assert.equal(t.code, 1);
+  assert.match(t.stdout, /! unknown parameters: "region", "scale"/);
+  assert.match(t.stdout, /→ called "find_user", but "id" is required/);
+  assert.match(t.stdout, /→ called "get_weather", but "city" was "pune" \(expected one of "Pune", "Oslo"\)/);
+  assert.match(t.stdout, /✖ failed: 1 of 3 passed \(33%\), 2 failed, 0 errors, 2 invented parameters; needs 100%\./);
+
+  const j = JSON.parse((await run(['--cases', file, '--format', 'json', ...server])).stdout);
+  assert.equal(j.unknownArgs, 2);
+  assert.deepEqual(j.results[0].unknownArgs, ['region', 'scale']);
+  assert.deepEqual(j.results[1].unknownArgs, []);
+  assert.equal(j.results[0].status, 'pass');
+  assert.equal(j.results[1].status, 'fail');
+  assert.equal(j.results[2].status, 'fail');
+
+  const g = await run(['--cases', file, '--format', 'github', ...server]);
+  assert.match(g.stdout, /^::warning title=MCP eval%3A get_weather::"Use get_weather .+": unknown parameters "region", "scale" on "get_weather"$/m);
+  assert.match(g.stdout, /^::error title=MCP eval%3A find_user::"Use find_user \{\}": called "find_user", but "id" is required$/m);
+  assert.match(g.stdout, /^MCP eval: 1 of 3 passed \(33%\), 2 failed, 0 errors, 2 invented parameters; needs 100%\./m);
 });
