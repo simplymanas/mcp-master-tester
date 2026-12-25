@@ -4,6 +4,10 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **A trace id with each tool call in the web UI.** It is sent in `_meta` as `traceparent` (W3C trace context) and shown in the call history with a copy button, so a failed call can be found in the server's own logs. Untick **trace id** next to the timeout for a server that rejects unknown `_meta` keys.
+
 ## [1.15.0] - 2026-12-06
 
 ### Added

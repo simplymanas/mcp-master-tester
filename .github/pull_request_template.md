@@ -12,3 +12,4 @@
 - [ ] Tested in the browser against a real MCP server
 - [ ] README updated if behavior or setup changed
 - [ ] No new dependencies (or explained why one is needed)
+- [ ] **Allow edits by maintainers** is ticked, so the branch can be brought up to date with `main` without waiting for you
