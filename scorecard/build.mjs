@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, statSy
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base';
-import { checkScanResult, serverMetrics, changeSince, median, shownTokens } from './lib.mjs';
+import { checkScanResult, serverMetrics, changeSince, median, shownTokens, PUBLISHER_KINDS } from './lib.mjs';
 import { renderPage } from './page.mjs';
 
 const MAX_RESULT_BYTES = 20 * 1024 * 1024;
@@ -43,6 +43,7 @@ export function buildScorecard(plan, scanDir, prev, lintVersion) {
       source: s.source, registryName: s.registryName, package: s.package, url: s.url ?? null,
       needs: (s.needs ?? []).filter((v) => ENV_RE.test(v)),
       previousRank: before.get(s.id)?.rank ?? null,
+      publisher: PUBLISHER_KINDS.includes(s.publisher) ? s.publisher : 'unknown',
     };
     if (s.problem) return { ...row, reason: 'setup' };
     const r = readResult(scanDir, s.id);
@@ -54,7 +55,7 @@ export function buildScorecard(plan, scanDir, prev, lintVersion) {
   });
   const measured = servers.filter((r) => r.metrics);
   return {
-    date: plan.date, topN: plan.topN, previous: prev?.date ?? null, previousKind: prev?.kind ?? (prev ? 'scorecard' : null), lintVersion, registry: plan.registry, method: plan.method,
+    date: plan.date, topN: plan.topN, previous: prev?.date ?? null, previousKind: prev?.kind ?? (prev ? 'scorecard' : null), lintVersion, previousLintVersion: prev?.lintVersion ?? null, registry: plan.registry, method: plan.method,
     summary: { planned: servers.length, measured: measured.length, medianTokens: median(measured.map((r) => shownTokens(r.metrics))) },
     servers,
   };
