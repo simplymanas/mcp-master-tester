@@ -107,6 +107,15 @@ function changes(d) {
   const out = [changed.length
     ? `  <p>Compared with ${what} of ${esc(day(d.previous))}: ${plural(changed.length, 'server')} changed ${changed.length === 1 ? 'its' : 'their'} tool list, ${added || removed ? `adding ${plural(added, 'tool')} and removing ${n(removed)}` : 'all in descriptions or schemas: no tool was added or removed'}.</p>`
     : `  <p>Compared with ${what} of ${esc(day(d.previous))}: no server changed its tool list.</p>`];
+  if (changed.length) {
+    const pc = partChanges(changed);
+    if (pc.known) {
+      const list = Object.keys(CHANGE_PARTS).filter((k) => pc.counts[k]).map((k) => `${CHANGE_PARTS[k]} on ${plural(pc.counts[k], 'server')}`);
+      out.push(`  <p>What changed: ${list.join(', ')}${pc.annotationsOnly ? `. On ${plural(pc.annotationsOnly, 'server')} only the annotations changed` : ''}.</p>`);
+    } else {
+      out.push('  <p>From next month, this section also says which part of each list changed: names, descriptions, input or output schemas, or annotations.</p>');
+    }
+  }
   if (moved.length) {
     out.push('  <ul>');
     for (const r of moved) {
@@ -142,8 +151,65 @@ export function concentration(measured) {
 }
 
 // The tool to trim first, for servers with more than one.
-const largestLine = (m) => (m.largest && m.tools > 1
-  ? `<span class="pkg wrap">largest: ${esc(m.largest.name)} (${n(m.largest.o200k ?? m.largest.tokens)})</span>` : '');
+const largestLine = (m) => {
+  if (!m.largest || m.tools < 2) return '';
+  const part = mainPart(m.largest.parts);
+  return `<span class="pkg wrap">largest: ${esc(m.largest.name)} (${n(m.largest.o200k ?? m.largest.tokens)}${part ? `, ${part.share}% ${PART_NAMES[part.key]}` : ''})</span>`;
+};
+
+// Who labels their tools: label coverage by who published the server. Only for months that know it.
+export const PUBLISHER_KINDS_ORDER = ['domain', 'org', 'personal', 'unknown'];
+export const PUBLISHER_LABELS = { domain: 'a verified domain', org: 'a GitHub organization', personal: 'a personal GitHub account', unknown: 'unknown' };
+export function publisherSplit(measured) {
+  const out = {};
+  for (const r of measured) {
+    if (!r.publisher) continue;
+    const g = out[r.publisher] ??= { servers: 0, tools: 0, labelled: 0 };
+    g.servers++; g.tools += r.metrics.tools; g.labelled += r.metrics.labelled;
+  }
+  return out;
+}
+
+// Servers with no tool that deletes, split into those that still change data and those that only read.
+export function deleteCounts(measured) {
+  const known = measured.filter((r) => r.metrics.deletes !== undefined && r.metrics.tools);
+  const none = known.filter((r) => r.metrics.deletes === 0);
+  return { known: known.length, none: none.length, writeNoDelete: none.filter((r) => r.metrics.writes > 0).length, readOnly: none.filter((r) => r.metrics.writes === 0).length };
+}
+
+export function deleteSentence({ none, writeNoDelete, readOnly }) {
+  if (!none) return '';
+  if (writeNoDelete && readOnly) return `${n(writeNoDelete)} of them still create or change data, so they left deleting out; the other ${n(readOnly)} only read.`;
+  if (writeNoDelete) return `${none === 1 ? 'It still creates' : 'All of them still create'} or change${none === 1 ? 's' : ''} data, so ${none === 1 ? 'it' : 'they'} left deleting out.`;
+  return none === 1 ? 'It only reads.' : 'All of them only read.';
+}
+
+// Where each server's largest tool spends its tokens: the part that holds the most.
+export const PART_NAMES = { description: 'description', inputSchema: 'input schema', outputSchema: 'output schema', rest: 'name, title and annotations' };
+export function mainPart(parts) {
+  if (!parts) return null;
+  const total = Object.values(parts).reduce((a, b) => a + b, 0);
+  const [key, value] = Object.entries(parts).sort((a, b) => b[1] - a[1])[0];
+  return total ? { key, share: Math.round((100 * value) / total) } : null;
+}
+export function largestPartCounts(measured) {
+  const out = {};
+  for (const r of measured) {
+    if (r.metrics.tools < 2) continue;
+    const m = mainPart(r.metrics.largest?.parts);
+    if (m) out[m.key] = (out[m.key] ?? 0) + 1;
+  }
+  return out;
+}
+
+// Which parts changed, across the servers whose tool list changed (from February 2027).
+const CHANGE_PARTS = { names: 'tool names', descriptions: 'descriptions', inputSchemas: 'input schemas', outputSchemas: 'output schemas', annotations: 'annotations' };
+export function partChanges(changed) {
+  const known = changed.filter((r) => Array.isArray(r.change.parts));
+  const counts = {};
+  for (const r of known) for (const k of r.change.parts) counts[k] = (counts[k] ?? 0) + 1;
+  return { known: known.length, counts, annotationsOnly: known.filter((r) => r.change.parts.length === 1 && r.change.parts[0] === 'annotations').length };
+}
 
 export function renderPage(d) {
   const rows = d.servers;
@@ -159,6 +225,10 @@ export function renderPage(d) {
   const topCount = rows.filter((r) => r.rank).length;
   const specErrors = measured.filter((r) => r.metrics.lint.error);
   const conc = concentration(measured);
+  const split = publisherSplit(measured);
+  const dc = deleteCounts(measured);
+  const lp = largestPartCounts(measured);
+  const lpTotal = Object.values(lp).reduce((a, b) => a + b, 0);
   // Enum counts and the second listing started in January 2027; older data has neither.
   const enumKnown = measured.filter((r) => r.metrics.paramsEnum !== undefined);
   const paramsEnum = enumKnown.reduce((k, r) => k + r.metrics.paramsEnum, 0);
@@ -202,7 +272,9 @@ ${changes(d)}
   <ul>
     <li><strong>Size:</strong> ${plural(over.length, 'server')} send${over.length === 1 ? 's' : ''} over 10,000 tokens with every request${over.length ? `: ${over.sort((a, b) => tok(b.metrics) - tok(a.metrics)).slice(0, 6).map((r) => `${esc(r.name)} (${n(tok(r.metrics))})`).join(', ')}${over.length > 6 ? ' and others' : ''}` : ''}. Lint warns at about the same point, by its own estimate.${measured.length > 5 ? ` The 5 largest servers carry ${conc.top5Share}% of all the tokens measured.` : ''}</li>${conc.heaviest ? `
     <li><strong>Per tool:</strong> the median server spends ${n(conc.medianPerTool)} tokens on each tool. Some servers are large because they have many small tools, others because each tool is heavy: the most per tool is ${esc(conc.heaviest.name)}, at ${n(perTool(conc.heaviest.metrics))} per tool across ${plural(conc.heaviest.metrics.tools, 'tool')}. Fewer tools and shorter tools are different fixes.</li>` : ''}
-    <li><strong>Safety labels:</strong> ${n(labelled)} of ${plural(tools, 'tool')} have annotations such as <code>readOnlyHint</code>. ${plural(measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length, 'server')} label none of ${measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length === 1 ? 'its' : 'their'} tools.${conc.unlabelledTotal ? ` The ${plural(conc.unlabelledTotal, 'tool')} without labels are on ${plural(conc.unlabelledServers, 'server')}, and the ${Math.min(5, conc.unlabelledServers) === 1 ? 'one' : n(Math.min(5, conc.unlabelledServers))} with the most account for ${conc.unlabelledTop5Share}% of them${conc.unlabelledTop[0] ? `; ${esc(conc.unlabelledTop[0].r.name)} alone has ${n(conc.unlabelledTop[0].k)}` : ''}. ${n(conc.allLabelled)} of ${n(measured.length)} servers label every tool.` : ''}</li>
+    <li><strong>Safety labels:</strong> ${n(labelled)} of ${plural(tools, 'tool')} have annotations such as <code>readOnlyHint</code>. ${plural(measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length, 'server')} label none of ${measured.filter((r) => r.metrics.tools && !r.metrics.labelled).length === 1 ? 'its' : 'their'} tools.${conc.unlabelledTotal ? ` The ${plural(conc.unlabelledTotal, 'tool')} without labels are on ${plural(conc.unlabelledServers, 'server')}, and the ${Math.min(5, conc.unlabelledServers) === 1 ? 'one' : n(Math.min(5, conc.unlabelledServers))} with the most account for ${conc.unlabelledTop5Share}% of them${conc.unlabelledTop[0] ? `; ${esc(conc.unlabelledTop[0].r.name)} alone has ${n(conc.unlabelledTop[0].k)}` : ''}. ${n(conc.allLabelled)} of ${n(measured.length)} servers label every tool.` : ''} The labels are the server describing itself: the spec says clients must treat them as untrusted unless they come from trusted servers, so <code>readOnlyHint</code> is a claim to weigh against who published the server, not a reason to skip asking.${Object.keys(split).some((k) => k !== 'unknown') ? ` By who published the server: ${PUBLISHER_KINDS_ORDER.filter((k) => split[k]).map((k) => `${PUBLISHER_LABELS[k]}, ${pct(split[k].labelled, split[k].tools)}% of tools labelled (${plural(split[k].servers, 'server')})`).join('; ')}.` : ''}</li>${dc.known ? `
+    <li><strong>No deleting:</strong> ${n(dc.none)} of ${n(dc.known)} servers have no tool that is marked destructive or named for deleting (delete, remove, drop, purge and the like). ${deleteSentence(dc)} This is a count, not a grade: from the tool list alone, a deliberate choice and a server with nothing to delete look the same.</li>` : ''}${lpTotal ? `
+    <li><strong>Largest tools:</strong> in each server's largest tool, the part with the most tokens is ${Object.keys(PART_NAMES).filter((k) => lp[k]).sort((a, b) => lp[b] - lp[a]).map((k) => `the ${PART_NAMES[k]} for ${plural(lp[k], 'server')}`).join(', ')}. A big input schema is often generated from an API's full object type, fields the tool can't set included; a big description is often documentation pasted in. The table shows the share under each server.</li>` : ''}
     <li><strong>Parameters:</strong> ${n(paramsNo)} of ${plural(params, 'parameter')} have no description of their own.${enumKnown.length ? ` ${n(paramsEnum)} of ${n(paramsEnumOf)} list their allowed values as an enum, which lets a model choose a valid value instead of guessing one.` : ''}</li>${relistKnown.length ? `
     <li><strong>Stable lists:</strong> ${unstable.length ? `${plural(unstable.length, 'server')} gave a different tool list when asked a second time: ${unstable.map((r) => esc(r.name)).join(', ')}. A client that lists tools once and keeps the result can then work from a list the server no longer gives.` : `every server that was asked twice gave the same tool list both times${relistKnown.length < measured.length ? ` (${n(relistKnown.length)} of ${n(measured.length)}; the rest didn't answer the second request)` : ''}.`}</li>` : ''}
 ${protocolKnown.length ? `    <li><strong>Protocol:</strong> ${modern.length ? `${n(modern.length)} of ${n(protocolKnown.length)} servers speak 2026-07-28, the stateless revision${modern.length <= 8 ? `: ${modern.map((r) => esc(r.name)).join(', ')}` : ''}.` : `none of the ${n(protocolKnown.length)} servers speaks 2026-07-28, the stateless revision, yet.`}${older.length ? ` The ${modern.length ? 'others' : 'servers'} answered with ${older.join(', ')}.` : ''}</li>\n` : ''}    <li><strong>Spec errors:</strong> ${specErrors.length ? `${plural(specErrors.length, 'server')} ${specErrors.length === 1 ? 'has' : 'have'} at least one lint error, such as an input schema that isn't an object or a duplicate tool name: ${specErrors.map((r) => esc(r.name)).join(', ')}.` : 'no server has a lint error, such as an input schema that isn\'t an object or a duplicate tool name.'}</li>
@@ -230,9 +302,10 @@ ${failed}
   <h2 id="method">Method</h2>
   <ul>
     <li><strong>When:</strong> ${esc(day(d.date))}, by a scheduled GitHub Actions workflow in this project's repository. The results arrive as a pull request, which I review before it's published.</li>
+    <li><strong>Who published a server</strong> comes from its registry name: a domain namespace such as <code>com.microsoft</code>, which the registry grants only after the publisher proves it owns the domain, or <code>io.github.&lt;account&gt;</code>, looked up on GitHub as an organization or a personal account. It says who published a server, not whether to trust it.</li>
     <li><strong>Which servers:</strong> the ${n(topCount)} registry servers whose npm or PyPI package had the most downloads in the last 30 days, run over stdio, plus the servers from the first survey. Download counts come from npm's public API (for scoped packages, from npm's search results, which cover the ${n(d.method.npmSearchDepth)} most relevant "mcp" packages) and from the public PyPI download dataset. Downloads count every install of a package, so a large tool that also includes an MCP server, such as a cloud provider's command line, ranks by all its users. Remote-only servers have no download counts, so only the survey's remote servers are included.${(d.method.notes ?? []).map((x) => ` ${esc(x)}`).join('')}</li>
     <li><strong>How:</strong> each package is the version the registry lists, run with <code>npx</code> or <code>uvx</code> and only the arguments and environment defaults its registry entry gives, read the way the registry's schema defines them. A server whose entry doesn't give a working command is listed as not started; its publisher can fix the entry. No key or token is supplied. Each runs inside a container with no access to the repository's credentials, and its output is checked before use.</li>
-    <li><strong>Only tool lists were read.</strong> ${protocolKnown.length ? 'Each server was first asked <code>server/discover</code>, the question a 2026-07-28 client starts with (over stdio, in a separate copy of the server that is stopped straight after). A server that answered got <code>tools/list</code> twice, to check the list is stable; the others got the 2025 handshake, <code>initialize</code>, then <code>tools/list</code> twice. Nothing else was sent' : `Each server got <code>initialize</code> and <code>tools/list</code>${relistKnown.length ? ' (twice, to check the list is stable)' : ''}, nothing else`}. The lists were checked with MCP Master Tester ${esc(d.lintVersion)}'s lint.</li>
+    <li><strong>Only tool lists were read.</strong> ${protocolKnown.length ? 'Each server was first asked <code>server/discover</code>, the question a 2026-07-28 client starts with (over stdio, in a separate copy of the server that is stopped straight after). A server that answered got <code>tools/list</code> twice, to check the list is stable; the others got the 2025 handshake, <code>initialize</code>, then <code>tools/list</code> twice. Nothing else was sent' : `Each server got <code>initialize</code> and <code>tools/list</code>${relistKnown.length ? ' (twice, to check the list is stable)' : ''}, nothing else`}. The lists were checked with MCP Master Tester ${esc(d.lintVersion)}'s lint.${d.previousLintVersion && d.previousLintVersion !== d.lintVersion ? ` The last scorecard used ${esc(d.previousLintVersion)}; checks added since, such as those for text aimed at the model, can raise a server's warnings without the server changing.` : ''}</li>
     <li><strong>Tokens are counted</strong> with OpenAI's o200k tokenizer (the one GPT-4o and later use), over each tool definition as compact JSON. Claude's tokenizer isn't published, and other models count differently, so compare servers with each other rather than reading a figure as exact for every model. Clients also wrap tool lists in their own format, which adds a little. The counts include output schemas, which not every client passes to the model; where a server declares them, the table also gives the count without them.</li>
     <li><strong>Earlier figures were estimates.</strong> The first survey estimated tokens as characters divided by four, which comes out about 13% higher than o200k across the survey's servers. The data files keep both. Thanks to a reader on LinkedIn whose question led to the real counts. Lint still estimates by default; <code>mcp-master-tester lint --tokenizer o200k</code> counts the way this page does, so a server's own CI budget can match these numbers.</li>
     <li><strong>Clients differ.</strong> These figures are what a client sends when it puts every tool definition in front of the model on every request, which many clients and agent frameworks still do. Clients that load tools on demand, such as those with tool search, send little more than names up front, then the full definition of each tool they load, so they pay far less up front for a large server.</li>
