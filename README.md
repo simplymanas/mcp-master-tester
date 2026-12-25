@@ -390,16 +390,19 @@ How the arguments are chosen, how each answer is judged, and how to list the ski
 
 ```bash
 npx mcp-master-tester smoke --print-args -- node dist/index.js > smoke.json
-# edit smoke.json, for example:  { "find_user": { "id": "u_1" } }
+# edit smoke.json, for example:
+#   { "find_user": { "id": "u_1" }, "search": [{ "q": "" }, { "q": "mcp", "page": 2 }] }
 npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 ```
+
+An entry in `--args` can be a single object or a non-empty array of objects to run the tool once per set (labelled `search #1`, `search #2`, and so on). `--print-args` prints one set per tool.
 
 | Option | What it does |
 |---|---|
 | `--all` | Also run tools that aren't clearly read-only. They may change data. |
 | `--tool <name>` | Run only this tool (repeatable), read-only or not. The safest way to choose what runs. |
 | `--skip <name>` | Leave this tool out (repeatable). With `--fail-on skip`, this is how you list the skips you expect. |
-| `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` |
+| `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` or an array of argument objects per tool |
 | `--max-result-tokens <n>` | Fail when a result exceeds this many tokens. Without a limit, smoke warns above about 10,000 tokens. Use `--tokenizer o200k` for exact counts instead of the default characters / 4 estimate. |
 | `--print-args` | Print the arguments that would be sent, and run nothing |
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |

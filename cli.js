@@ -86,6 +86,7 @@ smoke options:
                         The safest way to choose: it doesn't rely on the server's own labels.
   --skip <name>         Don't run this tool (repeatable)
   --args <file>         JSON file with the arguments to send: { "tool_name": { "param": "value" } }
+                        or an array of argument objects per tool.
                         Tools not in the file get arguments built from their schema.
   --max-result-tokens <n>  Fail when a tool result exceeds this many tokens (default: warn above ~10,000)
   --tokenizer <name>    Count result tokens with estimate (default) or o200k, as for lint
@@ -429,13 +430,18 @@ const smokeSummary = (c) => `${c.fail} failed, ${plural(c.warn, 'warning')}, ${c
 // Up to eight names, then a count, so a server with many tools doesn't flood the log.
 const someNames = (names, max = 8) => (names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', '));
 
-// --args file: { "tool_name": { ...arguments } }
+// --args file: { "tool_name": { ...arguments } } or an array of argument objects per tool
 function readArgsFile(file) {
   let parsed;
   try { parsed = JSON.parse(readFileSync(file, 'utf8')); } catch (err) { throw new UsageError(`--args: could not read ${file}: ${err.message}`); }
   const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isObject(parsed)) throw new UsageError(`--args: ${file} must hold a JSON object like { "tool_name": { "param": "value" } }`);
-  for (const [tool, args] of Object.entries(parsed)) if (!isObject(args)) throw new UsageError(`--args: the arguments for "${tool}" in ${file} must be a JSON object`);
+  for (const [tool, entry] of Object.entries(parsed)) {
+    if (isObject(entry)) continue;
+    if (!Array.isArray(entry)) throw new UsageError(`--args: the arguments for "${tool}" in ${file} must be a JSON object or an array of objects`);
+    if (entry.length === 0) throw new UsageError(`--args: the arguments array for "${tool}" in ${file} must not be empty`);
+    if (!entry.every(isObject)) throw new UsageError(`--args: every entry for "${tool}" in ${file} must be a JSON object`);
+  }
   return parsed;
 }
 
@@ -466,7 +472,9 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
 
     if (values['print-args']) {
       const toRun = plan.filter((p) => p.run);
-      console.log(JSON.stringify(Object.fromEntries(toRun.map((p) => [p.tool, p.args])), null, 2));
+      const printed = {};
+      for (const p of toRun) if (!Object.hasOwn(printed, p.tool)) printed[p.tool] = p.args;
+      console.log(JSON.stringify(printed, null, 2));
       const madeUp = toRun.filter((p) => p.made.length).map((p) => `${p.tool} (${p.made.join(', ')})`);
       if (madeUp.length) console.error(`Made-up values to replace with real ones: ${madeUp.join('; ')}`);
       return 0;
@@ -486,8 +494,9 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     };
 
     // Text output prints each line as its tool finishes, so a long run shows progress.
-    const width = Math.min(40, Math.max(0, ...plan.map((p) => p.tool.length)));
-    const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${r.tool.padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
+    const label = (r) => r.label ?? r.tool;
+    const width = Math.min(40, Math.max(0, ...plan.map((p) => label(p).length)));
+    const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${label(r).padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
     if (format === 'text') console.log(header('smoke', server, tools.length, config));
     const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); }, budget);
 
@@ -519,12 +528,12 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
       console.log(JSON.stringify({
         server: serverJson(server), transport: config.transport, tools: tools.length, counts, failOn, passed: !failed,
         untested: untested.map((r) => r.tool),
-        results: results.map((r) => ({ tool: r.tool, status: r.status, ms: r.ms ?? null, msg: r.msg, args: r.args ?? null, argSource: r.source ?? null })),
+        results: results.map((r) => ({ tool: r.tool, ...(r.label && { label: r.label }), status: r.status, ms: r.ms ?? null, msg: r.msg, args: r.args ?? null, argSource: r.source ?? null })),
       }, null, 2));
     } else if (format === 'github') {
       for (const r of results) {
-        if (r.status === 'fail') console.log(ghAnnotation('error', `MCP smoke: ${r.tool}`, r.msg));
-        if (r.status === 'warn') console.log(ghAnnotation('warning', `MCP smoke: ${r.tool}`, r.msg));
+        if (r.status === 'fail') console.log(ghAnnotation('error', `MCP smoke: ${label(r)}`, r.msg));
+        if (r.status === 'warn') console.log(ghAnnotation('warning', `MCP smoke: ${label(r)}`, r.msg));
       }
       if (ran === 0) {
         if (failed) console.log(ghAnnotation('error', 'MCP smoke', `No tools were run. ${whyNothing}`));

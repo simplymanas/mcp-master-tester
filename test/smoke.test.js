@@ -252,3 +252,39 @@ test('an oversized error result exceeds the budget even for made-up arguments', 
   assert.equal(result.status, 'fail');
   assert.match(result.msg, /12,345 o200k tokens of output, over the budget of 1000/);
 });
+
+test('planSmoke: an array of argument sets plans one labelled call per set', () => {
+  const tools = [tool('search', { annotations: readOnly }), tool('single', { annotations: readOnly }), tool('w')];
+  const plan = planSmoke(tools, {
+    given: {
+      search: [{ q: '' }, { q: 'mcp', page: 2 }],
+      single: [{ id: 'a' }],
+      w: [{ x: 1 }, { x: 2 }],
+    },
+  });
+  assert.deepEqual(plan, [
+    { tool: 'search', label: 'search #1', run: true, args: { q: '' }, source: 'given', made: [] },
+    { tool: 'search', label: 'search #2', run: true, args: { q: 'mcp', page: 2 }, source: 'given', made: [] },
+    { tool: 'single', run: true, args: { id: 'a' }, source: 'given', made: [] },
+    { tool: 'w', run: false, reason: NOT_READ_ONLY, guarded: true },
+  ]);
+});
+
+test('runSmoke: runs each argument set in order and keeps its label on results and crashes', async () => {
+  const plan = planSmoke([tool('search', { annotations: readOnly }), tool('after', { annotations: readOnly })], {
+    given: { search: [{ q: 'ok' }, { q: 'boom' }] },
+  });
+  const calls = [];
+  const results = await runSmoke(plan, async (name, args) => {
+    calls.push([name, args]);
+    return args.q === 'boom' ? err('MCP error -32000: Connection closed', -32000) : ok();
+  });
+  assert.deepEqual(calls, [['search', { q: 'ok' }], ['search', { q: 'boom' }]]);
+  assert.equal(results[0].label, 'search #1');
+  assert.equal(results[0].status, 'pass');
+  assert.equal(results[1].label, 'search #2');
+  assert.equal(results[1].status, 'fail');
+  assert.equal(results[2].status, 'skip');
+  assert.equal(results[2].msg, 'not run: the server connection closed during "search #2"');
+  assert.deepEqual(countSmoke(results), { pass: 1, warn: 0, fail: 1, skip: 1 });
+});
