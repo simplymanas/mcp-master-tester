@@ -2,7 +2,7 @@
 // test/scorecard.test.js. No network and no file access here.
 import { createHash } from 'node:crypto';
 import { canonical } from '../public/diff.js';
-import { lintTools } from '../public/lint.js';
+import { lintTools, writeVerb } from '../public/lint.js';
 import { commandFor } from '../public/registry.js';
 
 export const TOP_N = 100;
@@ -107,6 +107,30 @@ export function registryStats(entries, now = new Date()) {
   };
 }
 
+// ---------- who published a server ----------
+
+// The GitHub account behind an io.github.<owner>/... registry name, or null for other names.
+export function githubOwner(registryName) {
+  const m = /^io\.github\.([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\//.exec(String(registryName ?? ''));
+  return m ? m[1] : null;
+}
+
+// Who published a server, from its registry name alone: a domain namespace (com.microsoft/...), which the
+// registry only grants after the publisher proves it owns the domain; a GitHub organization; a personal
+// GitHub account; or unknown (no registry name, or the account type couldn't be looked up). ownerTypes
+// maps a GitHub login to the type GitHub's users API gives: 'Organization' or 'User'.
+// This says who published a server, not whether to trust it: that is each client's decision.
+export function publisherKind(registryName, ownerTypes = new Map()) {
+  if (!registryName) return 'unknown';
+  const owner = githubOwner(registryName);
+  if (owner) {
+    const type = ownerTypes.get(owner.toLowerCase());
+    return type === 'Organization' ? 'org' : type === 'User' ? 'personal' : 'unknown';
+  }
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(registryName) ? 'domain' : 'unknown';
+}
+export const PUBLISHER_KINDS = ['domain', 'org', 'personal', 'unknown'];
+
 // ---------- results from the scan ----------
 
 const LIMITS = { tools: 2000, nameChars: 256, textChars: 200 };
@@ -146,6 +170,32 @@ export function hasEnum(p) {
   return Boolean(options?.length && options.every((o) => o && typeof o === 'object' && 'const' in o));
 }
 
+// A tool that deletes: marked destructive, or named for one of these verbs (from lint's list of write verbs).
+const DELETE_VERBS = new Set(['delete', 'remove', 'drop', 'destroy', 'purge', 'wipe', 'truncate', 'erase']);
+const annotationsOf = (t) => (t.annotations && typeof t.annotations === 'object' ? t.annotations : {});
+export const deletes = (t) => annotationsOf(t).destructiveHint === true || DELETE_VERBS.has(writeVerb(t.name));
+// A tool that changes something: it deletes, is named for a write verb, or says it isn't read-only.
+export const writes = (t) => deletes(t) || writeVerb(t.name) !== null || annotationsOf(t).readOnlyHint === false;
+
+// One hash per part of the tool list, so a change can be traced to the part that changed. Each is over
+// the tools sorted by name, with that part only; a tool without the part counts as null.
+export const HASH_PARTS = { names: null, descriptions: 'description', inputSchemas: 'inputSchema', outputSchemas: 'outputSchema', annotations: 'annotations' };
+const shortHash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 16);
+export function partHashes(tools) {
+  const sorted = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return Object.fromEntries(Object.entries(HASH_PARTS).map(([part, field]) => [part,
+    shortHash(field ? sorted.map((t) => [t.name, canonical(t[field] ?? null)]) : sorted.map((t) => t.name))]));
+}
+
+// Where one tool's tokens go: its description, input schema and output schema, and the rest (the name,
+// title, annotations and the JSON around them). weigh counts a JSON string.
+export function toolParts(t, weigh) {
+  const all = weigh(JSON.stringify(t));
+  const part = (v) => (v === undefined ? 0 : weigh(JSON.stringify(v)));
+  const description = part(t.description), inputSchema = part(t.inputSchema), outputSchema = part(t.outputSchema);
+  return { description, inputSchema, outputSchema, rest: Math.max(0, all - description - inputSchema - outputSchema) };
+}
+
 // The numbers the scorecard shows for one server: the same measures as the first survey, plus a real
 // token count when a counter is given (build.mjs passes OpenAI's o200k tokenizer).
 export function serverMetrics(tools, { count } = {}) {
@@ -155,6 +205,7 @@ export function serverMetrics(tools, { count } = {}) {
   const params = tools.flatMap((t) => Object.values(t.inputSchema?.properties ?? {}));
   // The largest tool by the same measure the page shows: the real count when there is one.
   const weigh = count ? (t) => count(JSON.stringify(t)) : size;
+  const weighText = count ?? ((text) => tokens(text.length));
   const weights = new Map(tools.map((t) => [t, weigh(t)]));
   const big = tools.reduce((a, t) => (!a || weights.get(t) > weights.get(a) ? t : a), null);
   const ann = (t) => (t.annotations && typeof t.annotations === 'object' ? t.annotations : {});
@@ -165,10 +216,13 @@ export function serverMetrics(tools, { count } = {}) {
     tokensWithoutOutputSchemas: tokens(withoutOut.reduce((n, t) => n + size(t), 0)),
     o200k: real(tools),
     o200kWithoutOutputSchemas: real(withoutOut),
-    largest: big ? { name: big.name, tokens: tokens(size(big)), ...(count ? { o200k: weights.get(big) } : {}) } : null,
+    largest: big ? { name: big.name, tokens: tokens(size(big)), ...(count ? { o200k: weights.get(big) } : {}), parts: toolParts(big, weighText) } : null,
     labelled: tools.filter((t) => t.annotations && Object.keys(t.annotations).length).length,
     readOnly: tools.filter((t) => ann(t).readOnlyHint === true).length,
     destructive: tools.filter((t) => ann(t).destructiveHint === true).length,
+    // A server can leave deleting out on purpose (archive instead of delete), or only read.
+    deletes: tools.filter(deletes).length,
+    writes: tools.filter(writes).length,
     noDescription: tools.filter((t) => !t.description).length,
     params: params.length,
     paramsNoDescription: params.filter((p) => !(p && typeof p === 'object' && p.description)).length,
@@ -178,6 +232,7 @@ export function serverMetrics(tools, { count } = {}) {
     toolNames: tools.map((t) => t.name).sort(),
     // Order doesn't count: a server that lists the same tools in another order hasn't changed.
     hash: createHash('sha256').update(JSON.stringify(canonical([...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))))).digest('hex').slice(0, 16),
+    hashes: partHashes(tools),
   };
 }
 
@@ -192,6 +247,9 @@ export function changeSince(prev, cur) {
     added: [...after].filter((n) => !before.has(n)),
     removed: [...before].filter((n) => !after.has(n)),
     changed: prev.metrics.hash !== undefined && prev.metrics.hash !== cur.metrics.hash,
+    // Which parts changed, once both months have a hash per part (from February 2027).
+    parts: prev.metrics.hashes && cur.metrics.hashes
+      ? Object.keys(HASH_PARTS).filter((k) => prev.metrics.hashes[k] !== cur.metrics.hashes[k]) : null,
   };
 }
 

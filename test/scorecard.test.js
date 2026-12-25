@@ -10,11 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   activeServers, packageCandidates, commandFor, pickTop, planServers, registryStats, pypiName, packageId,
-  checkScanResult, serverMetrics, changeSince, median, shownTokens, hasEnum, alreadyThisMonth,
+  checkScanResult, serverMetrics, changeSince, median, shownTokens, hasEnum, alreadyThisMonth, partHashes, githubOwner, publisherKind,
 } from '../scorecard/lib.mjs';
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base';
 import { reasonFor, buildScorecard } from '../scorecard/build.mjs';
-import { renderPage, REASONS, notMeasuredReason, concentration } from '../scorecard/page.mjs';
+import { renderPage, REASONS, notMeasuredReason, concentration, deleteSentence } from '../scorecard/page.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OFFICIAL = 'io.modelcontextprotocol.registry/official';
@@ -159,7 +159,8 @@ test('serverMetrics: the first survey\'s measures, plus what changed since last 
   assert.equal(counted.o200k, countTokens(tools.map((t) => JSON.stringify(t)).join('')));
   assert.ok(counted.o200kWithoutOutputSchemas < counted.o200k);
   assert.equal(shownTokens(counted), counted.o200k, 'the page shows the real count when there is one');
-  assert.deepEqual(counted.largest, { name: 'read_doc', tokens: m.largest.tokens, o200k: countTokens(JSON.stringify(tools[0])) }, 'the largest tool by real count');
+  assert.deepEqual({ ...counted.largest, parts: undefined }, { name: 'read_doc', tokens: m.largest.tokens, o200k: countTokens(JSON.stringify(tools[0])), parts: undefined }, 'the largest tool by real count');
+  assert.equal(counted.largest.parts.inputSchema, countTokens(JSON.stringify(tools[0].inputSchema)), 'and where its tokens go');
   assert.equal(m.largest.o200k, undefined);
   assert.equal(shownTokens(m), m.tokens);
   assert.deepEqual([m.labelled, m.readOnly, m.destructive, m.noDescription, m.params, m.paramsNoDescription, m.outputSchemas], [2, 1, 1, 1, 3, 2, 1]);
@@ -219,7 +220,7 @@ test('the table names each server\'s largest tool, by the count the page shows',
   writeFileSync(path.join(scan, 'one.json'), JSON.stringify({ id: 'one', ok: true, server: { name: 'one' }, tools: [{ name: 'only_tool', inputSchema: { type: 'object' } }] }));
   const html = renderPage(buildScorecard(plan, scan, null, '9.9.9'));
   rmSync(scan, { recursive: true, force: true });
-  assert.match(html, new RegExp(`largest: search_docs \\(${countTokens(JSON.stringify(big))}\\)`));
+  assert.match(html, new RegExp(`largest: search_docs \\(${countTokens(JSON.stringify(big))}, \\d+% description\\)`));
   assert.doesNotMatch(html, /largest: only_tool/, 'not for a server with one tool');
   assert.match(html, /lint --tokenizer o200k<\/code> counts the way this page does/);
 });
@@ -372,4 +373,65 @@ test('page: "didn\'t start with its registry entry" only for servers that have o
   assert.equal(notMeasuredReason({ reason: 'exited', needs: ['STRIPE_API_KEY'] }), 'needs STRIPE_API_KEY');
   assert.equal(notMeasuredReason({ reason: 'setup', needs: ['X'] }), REASONS.setup);
   assert.equal(notMeasuredReason({ reason: 'odd' }), REASONS.error);
+});
+
+test('January 2027: servers that leave deleting out, the largest tool by part, publishers, a hash per part', () => {
+  const notes = [
+    { name: 'create_note', description: 'Make a note.', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } },
+    { name: 'archive_note', inputSchema: { type: 'object' }, annotations: { destructiveHint: false } },
+    { name: 'get_note', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+  ];
+  const m = serverMetrics(notes);
+  assert.deepEqual([m.deletes, m.writes], [0, 1], 'archive is not a delete; create is a write');
+  const withDelete = serverMetrics([...notes, { name: 'remove_note', inputSchema: { type: 'object' } }, { name: 'wipe', inputSchema: { type: 'object' }, annotations: { destructiveHint: true } }]);
+  assert.equal(withDelete.deletes, 2, 'named for deleting, or marked destructive');
+
+  // One hash per part: a description edit changes only the descriptions hash.
+  assert.deepEqual(Object.keys(m.hashes), ['names', 'descriptions', 'inputSchemas', 'outputSchemas', 'annotations']);
+  assert.deepEqual(partHashes([...notes].reverse()), m.hashes, 'order does not count');
+  const edited = serverMetrics([{ ...notes[0], description: 'Make a new note.' }, ...notes.slice(1)]);
+  assert.deepEqual(changeSince({ metrics: m }, { metrics: edited }).parts, ['descriptions']);
+  const relabelled = serverMetrics([notes[0], notes[1], { ...notes[2], annotations: { readOnlyHint: true, idempotentHint: true } }]);
+  assert.deepEqual(changeSince({ metrics: m }, { metrics: relabelled }).parts, ['annotations']);
+  const { hashes, ...december } = m;
+  assert.equal(changeSince({ metrics: december }, { metrics: edited }).parts, null, 'a month with only the whole hash cannot name the part');
+
+  // Who published: a domain namespace, a GitHub organization or personal account, or unknown.
+  const types = new Map([['microsoft', 'Organization'], ['alice', 'User']]);
+  assert.equal(githubOwner('io.github.Microsoft/playwright-mcp'), 'Microsoft');
+  assert.equal(githubOwner('com.microsoft/azure'), null);
+  assert.deepEqual(['io.github.microsoft/x', 'io.github.alice/x', 'io.github.ghost/x', 'com.supabase/mcp', null, 'odd'].map((r) => publisherKind(r, types)),
+    ['org', 'personal', 'unknown', 'domain', 'unknown', 'unknown']);
+
+  assert.equal(deleteSentence({ none: 3, writeNoDelete: 2, readOnly: 1 }), '2 of them still create or change data, so they left deleting out; the other 1 only read.');
+  assert.equal(deleteSentence({ none: 2, writeNoDelete: 0, readOnly: 2 }), 'All of them only read.');
+  assert.equal(deleteSentence({ none: 1, writeNoDelete: 1, readOnly: 0 }), 'It still creates or changes data, so it left deleting out.');
+
+  // The page, first in January (December has no part hashes), then in February.
+  const row = (id, name, publisher, rank) => ({ id, name, by: id, rank, downloads: 10 - rank, source: 'top', registryName: `x/${id}`, publisher,
+    package: { type: 'npm', identifier: id, version: '1' }, command: ['x'], env: {}, needs: [] });
+  const plan = { ...planFor([row('notes', 'Notes', 'personal', 1), row('big', 'Big', 'domain', 2)]), date: '2027-01-01' };
+  const bigTool = { name: 'move_item', description: 'Move an item.', inputSchema: { type: 'object', properties: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`field_${i}`, { type: 'string', description: 'A field of the item.' }])) } };
+  const bigTools = [bigTool, { name: 'delete_item', inputSchema: { type: 'object' }, annotations: { destructiveHint: true } }];
+  const scan = mkdtempSync(path.join(os.tmpdir(), 'mcpt-sc-'));
+  writeFileSync(path.join(scan, 'notes.json'), JSON.stringify({ id: 'notes', ok: true, server: { name: 'notes' }, tools: notes }));
+  writeFileSync(path.join(scan, 'big.json'), JSON.stringify({ id: 'big', ok: true, server: { name: 'big' }, tools: bigTools }));
+  const prev = { date: '2026-12-01', lintVersion: '1.12.0', servers: [
+    { id: 'notes', rank: 1, metrics: december }, { id: 'big', rank: 2, metrics: { ...serverMetrics(bigTools), hashes: undefined, hash: 'old' } }] };
+  const jan = buildScorecard(plan, scan, prev, '1.15.0');
+  assert.equal(jan.servers.find((r) => r.id === 'notes').publisher, 'personal');
+  let html = renderPage(jan);
+  assert.match(html, /must treat them as untrusted unless they come from trusted servers/);
+  assert.match(html, /By who published the server: a verified domain, 50% of tools labelled \(1 server\); a personal GitHub account, 67% of tools labelled \(1 server\)\./);
+  assert.match(html, /<strong>No deleting:<\/strong> 1 of 2 servers have no tool .*It still creates or changes data, so it left deleting out\./);
+  assert.match(html, /largest: move_item \(\d+, \d+% input schema\)/);
+  assert.match(html, /the part with the most tokens is the input schema for 2 servers\./);
+  assert.match(html, /From next month, this section also says which part of each list changed/);
+  assert.match(html, /The last scorecard used 1\.12\.0; checks added since/);
+
+  const feb = buildScorecard({ ...plan, date: '2027-02-01' }, scan, { ...jan, servers: jan.servers.map((r) => (r.id === 'notes' ? { ...r, metrics: serverMetrics(notes.map((t) => (t.name === 'get_note' ? { ...t, annotations: {} } : t))) } : r)) }, '1.15.0');
+  rmSync(scan, { recursive: true, force: true });
+  html = renderPage(feb);
+  assert.match(html, /What changed: annotations on 1 server\. On 1 server only the annotations changed\./);
+  assert.doesNotMatch(html, /The last scorecard used/, 'same lint version, no note');
 });
