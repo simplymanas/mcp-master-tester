@@ -51,6 +51,8 @@ jobs:
         if: steps.already.outputs.skip != 'true'
         env:
           TOP: ${{ github.event_name == 'pull_request' && '5' || inputs.top || '100' }}
+          # Only to look up whether each io.github.<owner> publisher is an organization (read-only).
+          GH_TOKEN: ${{ github.token }}
         run: node scorecard/select.mjs plan.json --top "$TOP"
       - uses: actions/upload-artifact@v7
         if: steps.already.outputs.skip != 'true'
