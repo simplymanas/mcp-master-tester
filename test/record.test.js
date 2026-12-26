@@ -102,6 +102,29 @@ test('record on 2026-07-28: the version and the server come from the requests an
   assert.deepEqual(summarize(rec.stats, rec.tools).neverCalled, ['beta']);
 });
 
+test('record preserves spaced executable paths and arguments without shell deprecation', async (t) => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'mcpt rec '));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const script = path.join(tmp, 'echo args.cjs');
+  writeFileSync(script, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  const args = ['C:\\My Projects\\server', 'two words', '', 'plain'];
+  const run = (command) => new Promise((resolve) => {
+    execFile(process.execPath, ['--throw-deprecation', 'cli.js', 'record', '--out', path.join(tmp, 'session.jsonl'), '--', ...command],
+      { cwd: root, timeout: 30000 }, (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
+  });
+  const direct = await run([process.execPath, script, ...args]);
+  assert.equal(direct.code, 0, direct.stderr);
+  assert.deepEqual(JSON.parse(direct.stdout), args);
+
+  if (process.platform === 'win32') {
+    const shim = path.join(tmp, 'echo shim.cmd');
+    writeFileSync(shim, `@"${process.execPath}" "%~dp0echo args.cjs" %*\r\n`);
+    const throughShim = await run([shim, ...args]);
+    assert.equal(throughShim.code, 0, throughShim.stderr);
+    assert.deepEqual(JSON.parse(throughShim.stdout), args);
+  }
+});
+
 test('stats: usage errors, an empty file, and a server that prints to stdout', async (t) => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'mcpt-rec-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
