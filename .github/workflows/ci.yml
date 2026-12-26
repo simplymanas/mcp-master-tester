@@ -27,6 +27,17 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  record-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test test/record.test.js
+
   # The GitHub Action (action.yml), run the way a user's workflow runs it.
   action:
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@
 //
 // The file holds whatever the client and server exchanged, real data included, so it is created
 // readable by the user only, in a folder of its own, and nothing is ever sent anywhere.
-import { spawn } from 'node:child_process';
+import spawn from 'cross-spawn';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -94,8 +94,8 @@ export function record({ command, file, cwd, version, input = process.stdin, out
   note(`mcp-master-tester record: saving this session to ${target}`);
 
   return new Promise((resolve) => {
-    // On Windows, npx and other launchers are .cmd files, which only start through a shell.
-    const child = spawn(command[0], command.slice(1), { cwd, stdio: ['pipe', 'pipe', 'inherit'], shell: process.platform === 'win32' });
+    // Use the same Windows shim handling as the MCP SDK, without shell:true.
+    const child = spawn(command[0], command.slice(1), { cwd, stdio: ['pipe', 'pipe', 'inherit'] });
     let done = false;
     const finish = (code, extra = {}) => {
       if (done) return;
