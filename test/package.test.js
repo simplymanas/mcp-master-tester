@@ -18,12 +18,13 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 // than one provider and server, and at 1.15.0 for session stats and recording (public/stats.js and the
 // record command), the hidden-text scan (public/hidden.js) and the web UI's server on node:http instead of
 // Express (which removed 65 installed packages), and for 1.16.0: four contributor changes (the token change in
-// diff, a result budget and several argument sets for smoke, and a trace id on each tool call). Room is
-// left for 1.17.0: lint --config for a whole setup of servers and tasks. Measure again when it ships.
+// diff, a result budget and several argument sets for smoke, and a trace id on each tool call). 1.17.0 adds
+// cross-spawn (already in the SDK's tree) and argument checks in eval. Room is left for 1.18.0: lint
+// --config for a whole setup of servers and tasks. Measure again when it ships.
 // Contributor docs and the detailed smoke-test reference moved out of the README to the website and
 // CONTRIBUTING.md to keep the README itself small.
-const MAX_TARBALL_BYTES = 132_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec, 121.6 kB at 1.15.0, 124.2 kB at 1.16.0)
-const MAX_UNPACKED_BYTES = 425_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec, 392 kB at 1.15.0, 401 kB at 1.16.0)
+const MAX_TARBALL_BYTES = 132_000;   // the .tgz that npm downloads (55 kB at 1.4.0, 64 kB at 1.8.0, 70 kB at 1.9.0, 101 kB at 1.14.0 with spec, 121.6 kB at 1.15.0, 124.2 kB at 1.16.0, 125.6 kB at 1.17.0)
+const MAX_UNPACKED_BYTES = 425_000;  // the files once installed (173 kB at 1.4.0, 203 kB at 1.8.0, 224 kB at 1.9.0, 327 kB at 1.14.0 with spec, 392 kB at 1.15.0, 401 kB at 1.16.0, 405 kB at 1.17.0)
 
 // What `npm publish` would upload, without writing a file.
 const [packed] = JSON.parse(execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -35,7 +36,7 @@ test('runtime dependencies are the MCP client SDK and its cross-platform launche
 });
 
 // eval calls the Anthropic API through its SDK. It is an optional peer: npm doesn't install it, so
-// everyone who never runs eval still gets one dependency. cli.js loads it only inside eval.
+// everyone who never runs eval never downloads it. cli.js loads it only inside eval.
 test('the only peer dependencies are the Anthropic SDK, gpt-tokenizer and openai, all optional', () => {
   assert.deepEqual(Object.keys(pkg.peerDependencies ?? {}), ['@anthropic-ai/sdk', 'gpt-tokenizer', 'openai']);
   const cli = readFileSync(path.join(root, 'cli.js'), 'utf8');

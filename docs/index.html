@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
   <title>MCP Master Tester: test any MCP server</title>
-  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording. Free and open source. One npx command, one dependency.">
+  <meta name="description" content="Debug any MCP server in a local web UI, then guard it in CI with lint, a token budget, a smoke test, a breaking-change diff, tool-selection evals, a registry entry check, a 2026-07-28 spec check and session recording. Free and open source. One npx command, two dependencies.">
   <link rel="canonical" href="https://simplymanas.github.io/mcp-master-tester/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MCP Master Tester: test any MCP server">
@@ -44,7 +44,7 @@
       </div>
       <ul class="facts">
         <li><strong>stdio</strong>, <strong>Streamable HTTP</strong> and <strong>SSE</strong></li>
-        <li><strong>1</strong> dependency</li>
+        <li><strong>2</strong> dependencies</li>
         <li>No build step</li>
         <li>MIT licence</li>
       </ul>
@@ -168,7 +168,7 @@
       <div>
         <h2>Small on purpose</h2>
         <ul class="checks">
-          <li>One runtime dependency: the official MCP SDK.</li>
+          <li>Two runtime dependencies: the official MCP SDK, and cross-spawn, which starts servers the same way on Windows. The SDK already uses it, so it adds nothing to the install.</li>
           <li>No build step and no frontend framework. Plain JavaScript you can read.</li>
           <li>No install scripts, and nothing loaded from the internet: no CDN, fonts or analytics.</li>
           <li>A weight budget in the test suite, so a pull request that adds a dependency fails CI.</li>

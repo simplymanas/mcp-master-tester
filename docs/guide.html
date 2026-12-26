@@ -355,7 +355,7 @@ Tokens: 14,670 in, 930 out.</code></pre>
         <li><code>--pass-rate &lt;percent&gt;</code>: pass when at least this share of cases pass (default 100). Models vary a little between runs, so a large suite may want 90.</li>
         <li><code>--fail-on fail|never</code> and <code>--format text|json|github</code>, as for the other commands. A bad key or model stops the run with exit code 2.</li>
       </ul>
-      <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so everything else keeps one dependency. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
+      <p>The Anthropic SDK is an optional dependency, installed only for <code>eval</code>, so no other command needs it. Use <code>npx -p</code> as above, or <code>npm install --save-dev @anthropic-ai/sdk</code> in your project. The GitHub Action installs it for you.</p>
       <h3 id="evals-compare">Compare models</h3>
       <p>A pair of look-alike tools can trip one model and not another. Give <code>--model</code> more than once, and each case runs on each model; prefix OpenAI models with <code>openai:</code>. The report gives each model's pass rate, then lists the cases where they differ and what each model called.</p>
       <pre><code>npx -p mcp-master-tester -p @anthropic-ai/sdk -p openai mcp-master-tester eval \
