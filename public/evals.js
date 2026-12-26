@@ -115,7 +115,8 @@ const jsonType = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : type
 /**
  * Checks a tool call's arguments against the tool's inputSchema.
  * Missing required parameters, wrong types, and enum mismatches are errors;
- * parameter names absent from `properties` are returned separately as `unknown` warnings.
+ * parameter names absent from `properties` are returned separately as `unknown` warnings,
+ * or are errors when the schema sets `additionalProperties: false`.
  */
 export function checkCallArgs(args, schema) {
   const errors = [];
@@ -131,7 +132,10 @@ export function checkCallArgs(args, schema) {
   }
   if (props || schema.additionalProperties === false) {
     for (const k of Object.keys(actual)) {
-      if (!props || !Object.hasOwn(props, k)) unknown.push(k);
+      if (props && Object.hasOwn(props, k)) continue;
+      // The schema allows no other names, so a server that validates its input would reject this call.
+      if (schema.additionalProperties === false) errors.push(`"${k}" is not a parameter of this tool`);
+      else unknown.push(k);
     }
   }
   if (props) {

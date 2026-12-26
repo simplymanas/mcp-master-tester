@@ -151,7 +151,9 @@ test('checkCallArgs: required, type (including integer and array types), enum (s
   assert.deepEqual(checkCallArgs({ city: 'Pune', days: 2, choice: { a: 2 } }, schema).errors, ['"choice" was {"a":2} (expected one of {"a":1}, [2,3])']);
   assert.deepEqual(checkCallArgs({ city: 'Pune', days: 2, units: 'C', extra: true }, schema), { errors: [], unknown: ['units', 'extra'] });
   assert.deepEqual(checkCallArgs({ anything: 1 }, { type: 'object' }), { errors: [], unknown: [] }, 'unconstrained schema without properties skips unknown warning');
-  assert.deepEqual(checkCallArgs({ anything: 1 }, { type: 'object', additionalProperties: false }), { errors: [], unknown: ['anything'] });
+  assert.deepEqual(checkCallArgs({ anything: 1 }, { type: 'object', additionalProperties: false }), { errors: ['"anything" is not a parameter of this tool'], unknown: [] });
+  assert.deepEqual(checkCallArgs({ city: 'Pune', days: 2, units: 'C' }, { ...schema, additionalProperties: false }), { errors: ['"units" is not a parameter of this tool'], unknown: [] },
+    'with additionalProperties: false an invented name fails instead of warning');
 });
 
 test('judgeCase: validates chosen tool inputSchema and reports invented params separately', () => {
@@ -180,4 +182,10 @@ test('judgeCase: validates chosen tool inputSchema and reports invented params s
   assert.match(badEnum.msg, /"days" was string "3" \(expected integer\)/);
 
   assert.equal(countUnknownArgs([warned, missing, badEnum]), 3);
+
+  const strict = new Map([['get_weather', { ...weatherSchema, additionalProperties: false }]]);
+  const invented = judgeCase(c, toolUse('get_weather', { city: 'Pune', metric: true }), new Map(), strict);
+  assert.equal(invented.status, 'fail');
+  assert.equal(invented.unknownArgs, undefined);
+  assert.equal(invented.msg, 'called "get_weather", but "metric" is not a parameter of this tool');
 });

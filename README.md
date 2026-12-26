@@ -112,16 +112,16 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.16.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.17.0 | MCP Inspector 2.15.0 |
 |---|---|---|
-| Runtime dependencies | 1 | 22 |
+| Runtime dependencies | 2 | 22 |
 | Packages installed | 15 | 121 |
 | Size on disk after install | 22 MB | 100 MB |
-| The package itself, unpacked | 401 kB | 6.6 MB |
+| The package itself, unpacked | 405 kB | 6.6 MB |
 
-Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-25 (from the 1.16.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
+Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-26 (from the 1.17.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 22 MB is the SDK and the libraries it uses (the schema library, and since SDK 2.6 the OpenTelemetry API); this project's code is a 124 kB download.
+- **Two dependencies:** the official MCP SDK, and cross-spawn, which starts servers the same way on Windows (the SDK already uses it, so it adds no packages). The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 22 MB is the SDK and the libraries it uses (the schema library, and since SDK 2.6 the OpenTelemetry API); this project's code is a 126 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -475,9 +475,11 @@ Tokens: 14,670 in, 930 out.
 
 Each case is one request to the Anthropic API, with your server's real tool list and a short neutral system prompt. Nothing is called on the server. `expect` is a tool, a list of acceptable tools, or `null` when no tool fits; `args` lists values the call must have (strings ignore case; other arguments are ignored).
 
+The call's arguments are also checked against the tool's `inputSchema`: a missing required parameter, a wrong type or a value outside an `enum` (matched exactly) fails the case. A parameter name the schema doesn't list is reported as an invented parameter, and fails the case when the schema sets `additionalProperties: false`.
+
 - `--model` picks the model (default `claude-opus-5-5`, or `"model"` in the cases file); `--effort` sets its effort.
 - Models vary a little between runs, so `--pass-rate 90` passes when 90% of cases do. `--fail-on never` only reports.
-- The Anthropic SDK is installed only for `eval`, so everything else keeps one dependency: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
+- The Anthropic SDK is installed only for `eval`, so no other command needs it: use `npx -p` as above, or `npm install --save-dev @anthropic-ai/sdk`. The [GitHub Action](#github-action) installs it for you.
 
 ### Compare models, and add other servers' tools
 

@@ -4,6 +4,22 @@ All notable changes to MCP Master Tester. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-26
+
+The two main changes in this release came from contributors. Thank you.
+
+### Added
+
+- **`eval` checks the arguments of each call against the tool's `inputSchema`** (#120, by @XorDu, closes #100). A missing required parameter, a wrong type or a value outside an `enum` fails the case. A parameter name the schema doesn't list is reported as an invented parameter, in text, GitHub and JSON output, and the summary counts them. When the schema sets `additionalProperties: false`, an invented name fails the case.
+
+### Changed
+
+- **`eval` can now fail cases that passed before.** The `enum` check is exact, so `"pune"` fails against `["Pune", "Oslo"]`, as a server that validates its input would reject it. The case-insensitive match for strings in a case's own `args` is unchanged.
+
+### Fixed
+
+- **`record` passes arguments correctly on Windows** (#113, by @FuzzyLogic112, closes #104). It no longer starts the server through a shell, so paths and arguments with spaces, empty arguments and `.cmd` launchers like `npx` arrive as written. It now uses cross-spawn, the launcher the MCP SDK already uses, so this adds a second runtime dependency but no new packages. CI now runs the `record` tests on Windows.
+
 ## [1.16.0] - 2026-12-25
 
 Four of the five changes in this release came from contributors. Thank you.
@@ -345,7 +361,8 @@ These fixes are from [#6](https://github.com/simplymanas/mcp-master-tester/pull/
 
 First release: a local web UI to connect to, inspect and test any MCP server over stdio, Streamable HTTP or SSE, with schema-driven tool forms, auth and key prompts, elicitation, lint, and a live JSON-RPC log.
 
-[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/simplymanas/mcp-master-tester/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/simplymanas/mcp-master-tester/compare/v1.13.2...v1.14.0
