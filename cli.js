@@ -27,7 +27,7 @@ import { fixPrompt, recheckCommand } from './public/prompt.js';
 import { planSmoke, runSmoke, countSmoke, smokeFailed, untestedTools, NOT_READ_ONLY } from './public/smoke.js';
 import { snapshotTools, lockfileText, parseLockfile, diffTools, diffSize, DEFAULT_LOCKFILE, DIFF_LEVELS } from './public/diff.js';
 import { checkServerJson, shellLine, REGISTRY_API } from './public/registry.js';
-import { parseCases, unknownTools, toApiTools, judgeCase, countEval, passRate, mixUps, caseLabel, shortText, DEFAULT_CASES, DEFAULT_MODEL, EVAL_SYSTEM,
+import { parseCases, unknownTools, toApiTools, judgeCase, countEval, countUnknownArgs, passRate, mixUps, caseLabel, shortText, DEFAULT_CASES, DEFAULT_MODEL, EVAL_SYSTEM,
   parseModel, toOpenAITools, fromOpenAI, lockfileTools, differences } from './public/evals.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -86,6 +86,7 @@ smoke options:
                         The safest way to choose: it doesn't rely on the server's own labels.
   --skip <name>         Don't run this tool (repeatable)
   --args <file>         JSON file with the arguments to send: { "tool_name": { "param": "value" } }
+                        or an array of argument objects per tool.
                         Tools not in the file get arguments built from their schema.
   --max-result-tokens <n>  Fail when a tool result exceeds this many tokens (default: warn above ~10,000)
   --tokenizer <name>    Count result tokens with estimate (default) or o200k, as for lint
@@ -429,13 +430,18 @@ const smokeSummary = (c) => `${c.fail} failed, ${plural(c.warn, 'warning')}, ${c
 // Up to eight names, then a count, so a server with many tools doesn't flood the log.
 const someNames = (names, max = 8) => (names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', '));
 
-// --args file: { "tool_name": { ...arguments } }
+// --args file: { "tool_name": { ...arguments } } or an array of argument objects per tool
 function readArgsFile(file) {
   let parsed;
   try { parsed = JSON.parse(readFileSync(file, 'utf8')); } catch (err) { throw new UsageError(`--args: could not read ${file}: ${err.message}`); }
   const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isObject(parsed)) throw new UsageError(`--args: ${file} must hold a JSON object like { "tool_name": { "param": "value" } }`);
-  for (const [tool, args] of Object.entries(parsed)) if (!isObject(args)) throw new UsageError(`--args: the arguments for "${tool}" in ${file} must be a JSON object`);
+  for (const [tool, entry] of Object.entries(parsed)) {
+    if (isObject(entry)) continue;
+    if (!Array.isArray(entry)) throw new UsageError(`--args: the arguments for "${tool}" in ${file} must be a JSON object or an array of objects`);
+    if (entry.length === 0) throw new UsageError(`--args: the arguments array for "${tool}" in ${file} must not be empty`);
+    if (!entry.every(isObject)) throw new UsageError(`--args: every entry for "${tool}" in ${file} must be a JSON object`);
+  }
   return parsed;
 }
 
@@ -466,7 +472,9 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
 
     if (values['print-args']) {
       const toRun = plan.filter((p) => p.run);
-      console.log(JSON.stringify(Object.fromEntries(toRun.map((p) => [p.tool, p.args])), null, 2));
+      const printed = {};
+      for (const p of toRun) if (!Object.hasOwn(printed, p.tool)) printed[p.tool] = p.args;
+      console.log(JSON.stringify(printed, null, 2));
       const madeUp = toRun.filter((p) => p.made.length).map((p) => `${p.tool} (${p.made.join(', ')})`);
       if (madeUp.length) console.error(`Made-up values to replace with real ones: ${madeUp.join('; ')}`);
       return 0;
@@ -486,8 +494,9 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
     };
 
     // Text output prints each line as its tool finishes, so a long run shows progress.
-    const width = Math.min(40, Math.max(0, ...plan.map((p) => p.tool.length)));
-    const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${r.tool.padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
+    const label = (r) => r.label ?? r.tool;
+    const width = Math.min(40, Math.max(0, ...plan.map((p) => label(p).length)));
+    const line = (r) => `  ${SMOKE_LABEL[r.status]}  ${label(r).padEnd(width)}  ${(r.ms === undefined ? '' : `${r.ms} ms`).padStart(9)}  ${r.msg}`.trimEnd();
     if (format === 'text') console.log(header('smoke', server, tools.length, config));
     const results = await runSmoke(plan, call, (r) => { if (format === 'text') console.log(line(r)); }, budget);
 
@@ -519,12 +528,12 @@ const runSmokeCommand = (argv) => runCommand('smoke', argv, {
       console.log(JSON.stringify({
         server: serverJson(server), transport: config.transport, tools: tools.length, counts, failOn, passed: !failed,
         untested: untested.map((r) => r.tool),
-        results: results.map((r) => ({ tool: r.tool, status: r.status, ms: r.ms ?? null, msg: r.msg, args: r.args ?? null, argSource: r.source ?? null })),
+        results: results.map((r) => ({ tool: r.tool, ...(r.label && { label: r.label }), status: r.status, ms: r.ms ?? null, msg: r.msg, args: r.args ?? null, argSource: r.source ?? null })),
       }, null, 2));
     } else if (format === 'github') {
       for (const r of results) {
-        if (r.status === 'fail') console.log(ghAnnotation('error', `MCP smoke: ${r.tool}`, r.msg));
-        if (r.status === 'warn') console.log(ghAnnotation('warning', `MCP smoke: ${r.tool}`, r.msg));
+        if (r.status === 'fail') console.log(ghAnnotation('error', `MCP smoke: ${label(r)}`, r.msg));
+        if (r.status === 'warn') console.log(ghAnnotation('warning', `MCP smoke: ${label(r)}`, r.msg));
       }
       if (ran === 0) {
         if (failed) console.log(ghAnnotation('error', 'MCP smoke', `No tools were run. ${whyNothing}`));
@@ -635,7 +644,8 @@ const runDiff = (argv) => runCommand('diff', argv, {
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const EVAL_LABEL = { pass: paint('32', 'pass '), fail: paint('31;1', 'fail '), error: paint('31', 'error') };
-const evalSummary = (c, rate) => `${c.pass} of ${c.pass + c.fail + c.error} passed (${rate}%), ${c.fail} failed, ${plural(c.error, 'error')}`;
+const evalSummary = (c, rate, unknown = 0) => `${c.pass} of ${c.pass + c.fail + c.error} passed (${rate}%), ${c.fail} failed, ${plural(c.error, 'error')}${unknown ? `, ${plural(unknown, 'invented parameter')}` : ''}`;
+const unknownList = (r) => r.unknownArgs.map((k) => `"${k}"`).join(', ');
 const SDK_INSTALL = 'eval needs the Anthropic SDK, which is not installed with MCP Master Tester. Run it with\n'
   + '  npx -p mcp-master-tester -p @anthropic-ai/sdk mcp-master-tester eval ...\n'
   + 'or add it to your project: npm install --save-dev @anthropic-ai/sdk';
@@ -731,10 +741,14 @@ const runEval = (argv) => runCommand('eval', argv, {
     if (!tools.length) throw new UsageError('The server lists no tools, so there is nothing to choose from.');
     // Each run is one model with one tool list: the server's own, and with --with, also the server's
     // plus the other servers', so the report shows what the extra tools cost.
-    const toolsets = [{ extra: 0, api: toApiTools(tools) }];
-    if (extra.length) toolsets.push({ extra: extra.length, api: toApiTools([...tools, ...extra]) });
+    const schemaMap = (list) => new Map(list.map((t) => [t.label ?? t.name, t.inputSchema]));
+    const toolsets = [{ extra: 0, api: toApiTools(tools), schemas: schemaMap(tools) }];
+    if (extra.length) {
+      const combined = [...tools, ...extra];
+      toolsets.push({ extra: extra.length, api: toApiTools(combined), schemas: schemaMap(combined) });
+    }
     const runs = models.flatMap((m) => toolsets.map((ts) => ({
-      ...m, extra: ts.extra, api: ts.api,
+      ...m, extra: ts.extra, api: ts.api, schemas: ts.schemas,
       name: `${m.label}${ts.extra ? ` + ${plural(ts.extra, 'tool')} from ${values.with.join(', ')}` : ''}`,
       tokens: { input: 0, output: 0 },
     })));
@@ -755,7 +769,7 @@ const runEval = (argv) => runCommand('eval', argv, {
           });
           run.tokens.input += response.usage?.prompt_tokens ?? 0;
           run.tokens.output += response.usage?.completion_tokens ?? 0;
-          return judgeCase(c, fromOpenAI(response), run.api.fromApi);
+          return judgeCase(c, fromOpenAI(response), run.api.fromApi, run.schemas);
         }
         const response = await client.messages.create({
           model: run.model,
@@ -769,7 +783,7 @@ const runEval = (argv) => runCommand('eval', argv, {
         });
         run.tokens.input += response.usage?.input_tokens ?? 0;
         run.tokens.output += response.usage?.output_tokens ?? 0;
-        return judgeCase(c, response, run.api.fromApi);
+        return judgeCase(c, response, run.api.fromApi, run.schemas);
       } catch (err) {
         const f = run.provider === 'openai'
           ? apiFailure(SDK, err, { name: 'OpenAI', keyVar: 'OPENAI_API_KEY', model: run.model, file })
@@ -790,22 +804,23 @@ const runEval = (argv) => runCommand('eval', argv, {
     runs.forEach((run, r) => {
       run.results = flat.slice(r * cases.length, (r + 1) * cases.length);
       run.counts = countEval(run.results);
+      run.unknownArgs = countUnknownArgs(run.results);
       run.rate = passRate(run.counts);
       run.mixed = mixUps(cases, run.results);
       run.failed = run.rate < required;
     });
     const failed = failOn !== 'never' && runs.some((run) => run.failed);
     const diffs = multi ? differences(runs) : [];
-    const resultJson = (run) => run.results.map((r, i) => ({ name: cases[i].name, prompt: cases[i].prompt, expect: cases[i].expect, status: r.status, chose: r.chose, args: r.args, msg: r.msg }));
+    const resultJson = (run) => run.results.map((r, i) => ({ name: cases[i].name, prompt: cases[i].prompt, expect: cases[i].expect, status: r.status, chose: r.chose, args: r.args, unknownArgs: r.unknownArgs ?? [], msg: r.msg }));
 
     if (format === 'json') {
       const base = { server: serverJson(server), transport: config.transport, effort: values.effort ?? null, casesFile: file, tools: tools.length, required, failOn, passed: !failed };
       if (!multi) {
         const run = runs[0];
-        console.log(JSON.stringify({ ...base, model: run.label, counts: run.counts, passRate: run.rate, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) }, null, 2));
+        console.log(JSON.stringify({ ...base, model: run.label, counts: run.counts, unknownArgs: run.unknownArgs, passRate: run.rate, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) }, null, 2));
       } else {
         console.log(JSON.stringify({ ...base, with: values.with,
-          runs: runs.map((run) => ({ model: run.label, provider: run.provider, extraTools: run.extra, counts: run.counts, passRate: run.rate, passed: !run.failed, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) })),
+          runs: runs.map((run) => ({ model: run.label, provider: run.provider, extraTools: run.extra, counts: run.counts, unknownArgs: run.unknownArgs, passRate: run.rate, passed: !run.failed, tokens: run.tokens, mixUps: run.mixed, results: resultJson(run) })),
           differences: diffs.map((d) => ({ prompt: cases[d.i].prompt, expect: cases[d.i].expect, results: d.results.map((r, k) => ({ run: runs[k].name, ...r })) })),
         }, null, 2));
       }
@@ -814,10 +829,11 @@ const runEval = (argv) => runCommand('eval', argv, {
         const prefix = multi ? `${run.name}: ` : '';
         run.results.forEach((r, i) => {
           if (r.status !== 'pass') console.log(ghAnnotation('error', `MCP eval: ${prefix}${caseLabel(cases[i])}`, `"${shortText(cases[i].prompt)}": ${r.msg}`));
+          if (r.unknownArgs?.length) console.log(ghAnnotation('warning', `MCP eval: ${prefix}${caseLabel(cases[i])}`, `"${shortText(cases[i].prompt)}": unknown parameter${r.unknownArgs.length === 1 ? '' : 's'} ${unknownList(r)} on "${r.chose}"`));
         });
         for (const m of run.mixed) console.log(ghAnnotation('warning', `MCP eval: ${prefix}mixed up`, `${m.pair} (${plural(m.n, 'case')})`));
       }
-      for (const run of runs) console.log(`MCP eval: ${evalSummary(run.counts, run.rate)}; needs ${required}%. Model: ${run.name}.${multi ? '' : ` Failing on: ${failOn}.`}`);
+      for (const run of runs) console.log(`MCP eval: ${evalSummary(run.counts, run.rate, run.unknownArgs)}; needs ${required}%. Model: ${run.name}.${multi ? '' : ` Failing on: ${failOn}.`}`);
       if (multi) console.log(`MCP eval: ${diffs.length ? `${plural(diffs.length, 'case')} differ between runs.` : 'every run gave the same results.'} Failing on: ${failOn}.`);
     } else {
       const width = Math.min(30, Math.max(0, ...cases.map((c) => caseLabel(c).length)));
@@ -827,15 +843,16 @@ const runEval = (argv) => runCommand('eval', argv, {
           const c = cases[i];
           console.log(`  ${EVAL_LABEL[r.status]}  ${caseLabel(c).padEnd(width)}  ${shortText(c.prompt, 60)}`);
           if (r.status !== 'pass') console.log(`         ${' '.repeat(width)}  ${paint('2', '→')} ${r.msg}`);
+          if (r.unknownArgs?.length) console.log(`         ${' '.repeat(width)}  ${paint('33', '!')} unknown parameter${r.unknownArgs.length === 1 ? '' : 's'}: ${unknownList(r)}`);
         });
         if (multi) {
-          console.log(`  ${evalSummary(run.counts, run.rate)}.${run.mixed.length ? ` Mixed up: ${run.mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}.` : ''}`);
+          console.log(`  ${evalSummary(run.counts, run.rate, run.unknownArgs)}.${run.mixed.length ? ` Mixed up: ${run.mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}.` : ''}`);
           console.log(paint('2', `  Tokens: ${run.tokens.input.toLocaleString('en-US')} in, ${run.tokens.output.toLocaleString('en-US')} out.\n`));
         }
       }
       if (!multi) {
         const run = runs[0];
-        console.log(`\n${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${evalSummary(run.counts, run.rate)}; needs ${required}%. Failing on: ${failOn}.`);
+        console.log(`\n${failed ? paint('31;1', '✖ failed') : paint('32;1', '✔ passed')}: ${evalSummary(run.counts, run.rate, run.unknownArgs)}; needs ${required}%. Failing on: ${failOn}.`);
         if (run.mixed.length) console.log(`Mixed up: ${run.mixed.map((m) => `${m.pair}${m.n > 1 ? ` (${m.n})` : ''}`).join(', ')}. Clearer descriptions usually fix this.`);
         console.log(paint('2', `Tokens: ${run.tokens.input.toLocaleString('en-US')} in, ${run.tokens.output.toLocaleString('en-US')} out.`));
       } else {

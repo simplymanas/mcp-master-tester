@@ -4,7 +4,7 @@
 // Author: @simplymanas
 
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -162,9 +162,14 @@ class Session {
     };
   }
 
-  // _meta for a request: on 2026-07-28 the log level chosen in the UI travels with each request.
-  meta() {
-    return this.modern && this.logLevel ? { _meta: { [LOG_LEVEL_KEY]: this.logLevel } } : {};
+  // _meta for a request: on 2026-07-28 the log level chosen in the UI travels with each request, and
+  // a tool call carries its trace id as W3C trace context ("traceparent", as documented in SEP-414).
+  meta(traceId) {
+    const _meta = {
+      ...(this.modern && this.logLevel && { [LOG_LEVEL_KEY]: this.logLevel }),
+      ...(traceId && { traceparent: `00-${traceId}-${randomBytes(8).toString('hex')}-01` }),
+    };
+    return Object.keys(_meta).length ? { _meta } : {};
   }
 
   async setLogLevel(level) {
@@ -379,9 +384,19 @@ on('POST', '/api/sessions/:id/tools/list', route(async (req) => {
   for (const tool of result.tools ?? []) s.tools.set(tool.name, tool);
   return result;
 }));
-on('POST', '/api/sessions/:id/tools/call', route((req) => {
+// Each call gets a trace id, returned as "traceId" whether the call worked or not, so it can be found
+// in the server's own logs. { "trace": false } leaves it out, for a server that rejects unknown _meta keys.
+on('POST', '/api/sessions/:id/tools/call', route(async (req) => {
   const s = getSession(req);
-  return callToolChecked(s, { name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta() }, callOpts(req));
+  const traceId = req.body.trace === false ? undefined : randomBytes(16).toString('hex');
+  const fields = traceId ? { traceId } : {};
+  try {
+    const out = await callToolChecked(s, { name: req.body.name, arguments: req.body.arguments ?? {}, ...s.meta(traceId) }, callOpts(req));
+    return out?.[FIELDS] ? withFields(out.result, { ...out[FIELDS], ...fields }) : withFields(out, fields);
+  } catch (err) {
+    err.extra = { ...err.extra, ...fields };
+    throw err;
+  }
 }));
 
 // The SDK's callTool checks structuredContent against the tool's outputSchema, but throws when it

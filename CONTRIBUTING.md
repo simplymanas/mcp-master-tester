@@ -90,7 +90,9 @@ All calls are `POST` with a JSON body. The reply is `{ ok, ms, result }`, or on 
 3. Add or update tests in `test/` for backend changes. For a new lint rule, add a case it must flag and a near-miss it must not flag to `test/lint.test.js`. Run `npm test`.
 4. Update the README if behavior or setup changed.
 5. Commit with a short, imperative message: `Add smoke-test mode`, `Fix SSE header handling`.
-6. Push and open a pull request. Fill in the template.
+6. Push and open a pull request. Fill in the template, and leave **Allow edits by maintainers** ticked (it's on the pull request form, under the description).
+
+`main` only takes a pull request that is up to date with it, so its tests have run against the code it will join. When other pull requests merge first, yours falls behind. With maintainer edits allowed, we can bring it up to date for you and merge it the same day; without them, it waits until you click **Update branch** yourself.
 
 CI runs `npm test` on Node 20, 22, 24 and 26 for every pull request. Dependabot opens one grouped pull request a week for dependency updates.
 

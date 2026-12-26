@@ -50,7 +50,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
   - multi-select arrays
   - JSON editors for objects
   - required-field checks before anything is sent, plus an *Edit as JSON* mode
-- **Running tools:** set a timeout per call. Progress shows live from `notifications/progress`. Tools marked destructive ask for confirmation, and each tool keeps a call history.
+- **Running tools:** set a timeout per call. Progress shows live from `notifications/progress`. Tools marked destructive ask for confirmation, and each tool keeps a call history. Each call sends a new trace id in `_meta` (`traceparent`, W3C trace context), shown in the history with a copy button, so you can find the call in the server's own logs; untick **trace id** next to the timeout if a server rejects unknown `_meta` keys.
 - **Result viewer:** shows the result in readable form:
   - text (JSON is pretty-printed), images, audio, resource links and embedded resources
   - `structuredContent`, with multi-line strings broken at each `\n` so text blocks stay readable, and a hint when it only wraps the text output in one string (as Python FastMCP does when a tool returns a `str`)
@@ -112,16 +112,16 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 
 Staying small is a goal of this project, and the test suite enforces it.
 
-| | MCP Master Tester 1.15.0 | MCP Inspector 2.15.0 |
+| | MCP Master Tester 1.16.0 | MCP Inspector 2.15.0 |
 |---|---|---|
 | Runtime dependencies | 1 | 22 |
-| Packages installed | 14 | 121 |
-| Size on disk after install | 18 MB | 100 MB |
-| The package itself, unpacked | 392 kB | 6.6 MB |
+| Packages installed | 15 | 121 |
+| Size on disk after install | 22 MB | 100 MB |
+| The package itself, unpacked | 401 kB | 6.6 MB |
 
-Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-06 (from the 1.15.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
+Measured with `npm install <package>` in an empty folder on macOS: MCP Master Tester on 2026-12-25 (from the 1.16.0 package before release), MCP Inspector on 2026-11-12. The two tools differ in scope, so this compares install weight only.
 
-- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 18 MB is the SDK and the schema library it uses; this project's code is a 122 kB download.
+- **One dependency:** the official MCP SDK. The web UI's server uses Node's own `http` module. (`eval` also needs the Anthropic or OpenAI SDK, and `--tokenizer o200k` needs gpt-tokenizer, each installed only when you use it.) Nearly all of the 22 MB is the SDK and the libraries it uses (the schema library, and since SDK 2.6 the OpenTelemetry API); this project's code is a 124 kB download.
 - **No build step, no frontend framework, no install scripts.**
 - **Nothing loads from the internet:** no CDN, fonts or analytics. The page's Content-Security-Policy blocks it.
 - **A weight budget in the tests** (`test/package.test.js`): a pull request that adds a dependency or pushes the package past its size limit fails CI.
@@ -390,16 +390,19 @@ How the arguments are chosen, how each answer is judged, and how to list the ski
 
 ```bash
 npx mcp-master-tester smoke --print-args -- node dist/index.js > smoke.json
-# edit smoke.json, for example:  { "find_user": { "id": "u_1" } }
+# edit smoke.json, for example:
+#   { "find_user": { "id": "u_1" }, "search": [{ "q": "" }, { "q": "mcp", "page": 2 }] }
 npx mcp-master-tester smoke --args smoke.json -- node dist/index.js
 ```
+
+An entry in `--args` can be a single object or a non-empty array of objects to run the tool once per set (labelled `search #1`, `search #2`, and so on). `--print-args` prints one set per tool.
 
 | Option | What it does |
 |---|---|
 | `--all` | Also run tools that aren't clearly read-only. They may change data. |
 | `--tool <name>` | Run only this tool (repeatable), read-only or not. The safest way to choose what runs. |
 | `--skip <name>` | Leave this tool out (repeatable). With `--fail-on skip`, this is how you list the skips you expect. |
-| `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` |
+| `--args <file>` | JSON file of arguments: `{ "tool_name": { "param": "value" } }` or an array of argument objects per tool |
 | `--max-result-tokens <n>` | Fail when a result exceeds this many tokens. Without a limit, smoke warns above about 10,000 tokens. Use `--tokenizer o200k` for exact counts instead of the default characters / 4 estimate. |
 | `--print-args` | Print the arguments that would be sent, and run nothing |
 | `--fail-on <level>` | Exit 1 on `fail` (default), also on `warn`, also on `skip` (a tool went untested and you didn't leave it out yourself), or `never` |

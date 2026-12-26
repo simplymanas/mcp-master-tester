@@ -29,7 +29,8 @@ const state = {
   rawMode: false,
   draft: null,            // argument values shown in the current form
   results: {},            // itemKey -> last response
-  history: {},            // itemKey -> [{args, ok, ms, ts}]
+  history: {},            // itemKey -> [{args, ok, ms, ts, traceId}]
+  trace: true,            // send a trace id in _meta with each tool call
   bigResults: {},         // tool name -> largest oversized result seen this session (chars), for lint
   badErrors: {},          // tool name -> text of an isError result with no useful message, for lint
   hiddenInResults: {},    // tool name -> what a result said to the model that a person wouldn't see (hidden.js), for lint
@@ -571,6 +572,7 @@ function runSection(label, schema, key, values) {
         <button class="btn primary" data-act="run">${label}</button>
         <input id="timeout" type="number" value="60000" min="1000" step="1000" title="Timeout (ms)" />
         <span class="hint">ms timeout · Ctrl/⌘+Enter</span>
+        ${key.startsWith('tools:') ? `<label class="chk" title="Sends a new W3C trace id (traceparent) in _meta with each tool call. Turn it off if the server rejects unknown _meta keys."><input type="checkbox" id="trace" ${state.trace ? 'checked' : ''} /> trace id</label>` : ''}
       </div>
       <pre class="json" id="schemaView" hidden>${highlight(schema ?? {})}</pre>
     </div>
@@ -687,7 +689,7 @@ function historyHtml(key) {
   const h = state.history[key];
   if (!h?.length) return '';
   return `<div class="section"><div class="section-head"><h3>History</h3></div><div class="section-body"><ul class="history">
-    ${h.map((e, i) => `<li><span class="dot ${e.ok ? 'ok' : 'err'}"></span><span>${new Date(e.ts).toLocaleTimeString([], { hour12: false })}</span><span>${e.ms} ms</span><code>${esc(JSON.stringify(e.args))}</code><button class="btn tiny" data-act="rerun" data-i="${i}">load</button></li>`).join('')}
+    ${h.map((e, i) => `<li><span class="dot ${e.ok ? 'ok' : 'err'}"></span><span>${new Date(e.ts).toLocaleTimeString([], { hour12: false })}</span><span>${e.ms} ms</span><code>${esc(JSON.stringify(e.args))}</code>${e.traceId ? `<span class="hint" title="Trace id ${esc(e.traceId)}">${esc(e.traceId.slice(0, 8))}…</span><button class="btn tiny" data-act="copytrace" data-i="${i}" title="Copy the trace id, to find this call in the server's logs">Copy trace id</button>` : ''}<button class="btn tiny" data-act="rerun" data-i="${i}">load</button></li>`).join('')}
   </ul></div></div>`;
 }
 
@@ -897,7 +899,7 @@ async function runSmokeTest() {
   render();
   const call = async (name, args) => {
     let res;
-    try { res = await sessionApi('/tools/call', { name, arguments: args, timeout: sm.timeout }); } catch (err) { res = err; res.ms = err.ms ?? 0; }
+    try { res = await sessionApi('/tools/call', { name, arguments: args, timeout: sm.timeout, trace: state.trace }); } catch (err) { res = err; res.ms = err.ms ?? 0; }
     if (state.session?.id === sid) { // keep the full result, so opening the tool shows it
       state.results[`tools:${name}`] = res;
       if (res.ok) noteForLint(name, res.result);
@@ -939,7 +941,7 @@ async function execute() {
     schema = item.data.inputSchema;
     const a = currentArgs(schema); if (!a.ok) return; args = a.args;
     if (item.data.annotations?.destructiveHint && !confirm(`"${item.data.name}" is marked destructive. Run it?`)) return;
-    path = '/tools/call'; body = { name: item.data.name, arguments: args, timeout };
+    path = '/tools/call'; body = { name: item.data.name, arguments: args, timeout, trace: state.trace };
   } else if (state.tab === 'prompts') {
     schema = { required: (item.data.arguments ?? []).filter((x) => x.required).map((x) => x.name) };
     const a = currentArgs(schema); if (!a.ok) return; args = a.args;
@@ -965,7 +967,7 @@ async function execute() {
   state.results[key] = res;
   if (path === '/tools/call' && res.ok) noteForLint(body.name, res.result);
   state.draft = args;
-  (state.history[key] ??= []).unshift({ args, ok: res.ok && !res.result?.isError && !res.outputSchemaError, ms: res.ms, ts: Date.now() });
+  (state.history[key] ??= []).unshift({ args, ok: res.ok && !res.result?.isError && !res.outputSchemaError, ms: res.ms, ts: Date.now(), traceId: res.traceId });
   state.history[key].length = Math.min(state.history[key].length, 20);
   render();
 }
@@ -1150,10 +1152,17 @@ $('#detail').addEventListener('click', async (e) => {
     state.rawMode = !state.rawMode;
     renderDetail(item);
   }
+  if (act === 'copytrace') {
+    const b = e.target;
+    navigator.clipboard.writeText(state.history[key][b.dataset.i].traceId)
+      .then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed'; })
+      .finally(() => setTimeout(() => { b.textContent = 'Copy trace id'; }, 1500));
+  }
   if (act === 'rerun') { state.draft = state.history[key][e.target.dataset.i].args; renderDetail(item); }
 });
 
 $('#detail').addEventListener('change', (e) => {
+  if (e.target.id === 'trace') state.trace = e.target.checked;
   if (e.target.id === 'smokeAll') { state.smoke.all = e.target.checked; renderDetail(); }
   if (e.target.id === 'smokeTimeout') state.smoke.timeout = Math.max(1000, Number(e.target.value) || 30000);
 });

@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { activeServers, packageCandidates, pickTop, planServers, registryStats, pypiName, TOP_N } from './lib.mjs';
+import { activeServers, packageCandidates, pickTop, planServers, registryStats, pypiName, githubOwner, publisherKind, TOP_N } from './lib.mjs';
 
 const UA = { 'user-agent': 'mcp-master-tester-scorecard (+https://github.com/simplymanas/mcp-master-tester)' };
 const REGISTRY = 'https://registry.modelcontextprotocol.io/v0/servers';
@@ -84,6 +84,22 @@ async function pypiDownloads(candidates) {
   return out;
 }
 
+// Whether each io.github.<owner> publisher is an organization or a personal account: one call to GitHub's
+// users API per owner, nothing sent to any server. With GH_TOKEN set (the workflow's own token), the
+// rate limit is no concern; without it, a lookup that fails leaves that publisher "unknown".
+async function ownerTypes(servers) {
+  const owners = [...new Set(servers.map((s) => githubOwner(s.registryName)?.toLowerCase()).filter(Boolean))];
+  const headers = { accept: 'application/vnd.github+json', ...(process.env.GH_TOKEN ? { authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) };
+  const out = new Map();
+  for (const owner of owners) {
+    try {
+      const j = await getJson(`https://api.github.com/users/${encodeURIComponent(owner)}`, { headers });
+      if (j?.type === 'Organization' || j?.type === 'User') out.set(owner, j.type);
+    } catch (e) { console.log(`publisher ${owner}: ${e.message}`); }
+  }
+  return out;
+}
+
 const outFile = process.argv[2];
 if (!outFile) { console.error('usage: node scorecard/select.mjs <out.json> [--top N]'); process.exit(2); }
 const topAt = process.argv.indexOf('--top');
@@ -109,7 +125,10 @@ for (const [label, fn] of [['npm', npmDownloads], ['PyPI', pypiDownloads]]) {
   }
 }
 const top = pickTop(candidates, downloads, topN);
-const servers = planServers(top, baseline);
+const planned = planServers(top, baseline);
+const types = await ownerTypes(planned);
+console.log(`publishers looked up on GitHub: ${types.size}`);
+const servers = planned.map((s) => ({ ...s, publisher: publisherKind(s.registryName, types) }));
 writeFileSync(outFile, `${JSON.stringify({
   date: now.toISOString().slice(0, 10), topN, registry: registryStats(entries, now),
   method: { npmSearchDepth: NPM_SEARCH_DEPTH, notes }, servers,
