@@ -58,7 +58,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^8.0.0"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^1.13.0",
@@ -81,6 +81,6 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@modelcontextprotocol/server-everything": "^2026.8.31",
     "gpt-tokenizer": "^4.1.2",
-    "openai": "7.80.0"
+    "openai": "7.82.1"
   }
 }
