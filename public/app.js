@@ -107,7 +107,7 @@ function buildConfig() {
   const headers = kvToObject(state.headers);
   const bearer = $('#bearer').value.trim();
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
-  return { transport: state.transport, url: $('#url').value.trim(), headers, protocol };
+  return { transport: state.transport, url: $('#url').value.trim(), headers, protocol, discoverOAuth: $('#discoverOAuth').checked };
 }
 
 $('#protocol').innerHTML = ['auto', ...PROTOCOL_VERSIONS].map((v) => `<option value="${v}">${v === 'auto' ? 'auto (newest the server knows)' : v}</option>`).join('');
@@ -154,7 +154,7 @@ async function connect() {
       state.session = { ...result, config };
     } catch (err) {
       setStatus('disconnected');
-      if (err.authRequired && config.transport !== 'stdio') return askForToken(err.error);
+      if (err.authRequired && config.transport !== 'stdio') return askForToken(err.error, err.oauthDiscovery);
       return showConnectError(err);
     }
   } finally {
@@ -169,10 +169,11 @@ window.addEventListener('pagehide', () => {
   if (state.session) fetch(`/api/sessions/${state.session.id}`, { method: 'DELETE', keepalive: true });
 });
 
-function askForToken(message) {
+function askForToken(message, discovery) {
   openModal(`
     <h3>Authentication required</h3>
     <p class="hint">${esc(message)}</p>
+    ${discovery ? `<p class="hint">${esc(discovery.message)}</p>` : ''}
     <label>Bearer token<input name="token" type="password" required autocomplete="off" /></label>
     <p class="hint">Sent as <code>Authorization: Bearer …</code>. For other schemes, add a header in the connection panel.</p>
     <div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Retry</button></div>`,
@@ -1031,6 +1032,7 @@ function applyProfile(p) {
   setTransport(p.transport);
   $('#command').value = p.command ?? ''; $('#args').value = p.args ?? ''; $('#cwd').value = p.cwd ?? ''; $('#url').value = p.url ?? '';
   $('#bearer').value = '';
+  $('#discoverOAuth').checked = false;
   $('#protocol').value = PROTOCOL_VERSIONS.includes(p.protocol) ? p.protocol : 'auto';
   state.env = p.env.map((r) => ({ ...r })); state.headers = p.headers.map((r) => ({ ...r }));
   state.bearerRequired = p.bearerRequired;

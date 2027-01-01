@@ -30,6 +30,7 @@ textarea { resize: vertical; min-height: 64px; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 8px; }
 label > input, label > select, label > textarea { margin-top: 3px; }
+#discoverOAuth { width: auto; vertical-align: middle; }
 code, pre { font-family: var(--mono); }
 .hint { color: var(--muted); font-size: 11px; margin: 0 0 8px; }
 .spacer { flex: 1; }

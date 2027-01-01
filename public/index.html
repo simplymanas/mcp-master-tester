@@ -44,6 +44,8 @@
         <div id="httpFields" hidden>
           <label>URL <input id="url" placeholder="https://example.com/mcp" spellcheck="false" /></label>
           <label>Bearer token <input id="bearer" type="password" placeholder="(optional)" spellcheck="false" autocomplete="off" /></label>
+          <label><input id="discoverOAuth" type="checkbox" /> Diagnose OAuth discovery on 401</label>
+          <p class="hint">Optional: fetch advertised metadata URLs only, without sending tokens or signing in.</p>
           <div class="kv-head"><span>Headers</span><button class="btn tiny" data-add="headers">+ header</button></div>
           <div id="headerRows" class="kv"></div>
         </div>

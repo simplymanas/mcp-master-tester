@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -396,4 +397,91 @@ test('protocol: auto falls back to initialize for a 2025 server, and a pinned ve
 
   const bad = await api('/sessions', { transport: 'stdio', command: process.execPath, args: [legacy], protocol: '1999' });
   assert.equal(bad.status, 400);
+});
+
+// Two independent loopback origins: resource server and advertised authorization server.
+async function listen(server) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+test('remote 401: optional OAuth discovery verifies the distinct issuer, without sending credentials', async (t) => {
+  let issuer, resource, advertisedIssuer, metadataStatus = 200, resourceMismatch = false, explicitChallenge = true;
+  const metadataRequests = [];
+  const as = createServer((req, res) => {
+    metadataRequests.push({ path: req.url, method: req.method, authorization: req.headers.authorization, cookie: req.headers.cookie, apiKey: req.headers['x-api-key'] });
+    res.writeHead(metadataStatus, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      issuer: advertisedIssuer,
+      authorization_endpoint: issuer + '/authorize',
+      token_endpoint: issuer + '/token',
+      response_types_supported: ['code'],
+    }));
+  });
+  const rs = createServer((req, res) => {
+    if (req.url === '/metadata' || req.url === '/.well-known/oauth-protected-resource/mcp') {
+      metadataRequests.push({ path: req.url, method: req.method, authorization: req.headers.authorization, cookie: req.headers.cookie, apiKey: req.headers['x-api-key'] });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ resource: resource + (resourceMismatch ? '/other' : '/mcp'), authorization_servers: [issuer + '/tenant'] }));
+    }
+    req.resume();
+    res.writeHead(401, { 'WWW-Authenticate': explicitChallenge ? 'Bearer resource_metadata="' + resource + '/metadata"' : 'Bearer' });
+    res.end();
+  });
+  t.after(() => { as.close(); rs.close(); });
+  issuer = await listen(as);
+  resource = await listen(rs);
+  advertisedIssuer = issuer + '/tenant';
+  const config = { transport: 'http', url: resource + '/mcp', protocol: '2025-11-25', headers: {
+    Authorization: 'Bearer fake-local-token', Cookie: 'fake=local', 'X-API-Key': 'fake-local-key',
+  } };
+
+  // The existing token prompt path still performs no discovery by default.
+  const ordinary = await api('/sessions', config);
+  assert.equal(ordinary.status, 401);
+  assert.equal(ordinary.json.authRequired, true);
+  assert.equal(ordinary.json.oauthDiscovery, undefined);
+  assert.deepEqual(metadataRequests, []);
+
+  const optedIn = { ...config, discoverOAuth: true };
+  const matched = await api('/sessions', optedIn);
+  assert.equal(matched.status, 401);
+  assert.equal(matched.json.authRequired, true);
+  assert.equal(matched.json.oauthDiscovery?.status, 'matched', JSON.stringify(matched.json));
+  assert.deepEqual(metadataRequests.map(({ path }) => path), ['/metadata', '/.well-known/oauth-authorization-server/tenant']);
+
+  advertisedIssuer = issuer + '/other-tenant';
+  const mismatch = await api('/sessions', optedIn);
+  assert.equal(mismatch.status, 401);
+  assert.equal(mismatch.json.authRequired, true);
+  assert.equal(mismatch.json.oauthDiscovery?.status, 'issuer_mismatch', JSON.stringify(mismatch.json));
+  assert.match(mismatch.json.oauthDiscovery.message, /issuer mismatch/i);
+
+  // The current protocol's default negotiation and legacy SSE both report the diagnostic.
+  for (const variant of [{ protocol: 'auto' }, { transport: 'sse' }]) {
+    const result = await api('/sessions', { ...optedIn, ...variant });
+    assert.equal(result.json.authRequired, true, JSON.stringify(result.json));
+    assert.equal(result.json.oauthDiscovery?.status, 'issuer_mismatch', JSON.stringify(result.json));
+  }
+
+  resourceMismatch = true;
+  const beforeMismatch = metadataRequests.length;
+  const wrongResource = await api('/sessions', optedIn);
+  assert.equal(wrongResource.json.oauthDiscovery?.status, 'resource_mismatch');
+  assert.deepEqual(metadataRequests.slice(beforeMismatch).map(({ path }) => path), ['/metadata']);
+  resourceMismatch = false;
+
+  explicitChallenge = false;
+  advertisedIssuer = issuer + '/tenant';
+  const fallback = await api('/sessions', optedIn);
+  assert.equal(fallback.json.oauthDiscovery?.status, 'matched', JSON.stringify(fallback.json));
+  assert.ok(metadataRequests.some(({ path }) => path === '/.well-known/oauth-protected-resource/mcp'));
+  explicitChallenge = true;
+
+  metadataStatus = 503;
+  const unavailable = await api('/sessions', optedIn);
+  assert.equal(unavailable.json.authRequired, true);
+  assert.equal(unavailable.json.oauthDiscovery?.status, 'unavailable');
+  assert.ok(metadataRequests.every((r) => r.method === 'GET' && !r.authorization && !r.cookie && !r.apiKey));
+  assert.ok(metadataRequests.every((r) => r.path === '/metadata' || r.path.startsWith('/.well-known/')));
 });
