@@ -41,7 +41,7 @@ Open source and looking for collaborators: see [Contributing](#contributing), fi
 - **Keys and auth:**
   - Environment variables for stdio servers. Headers or a Bearer token for remote ones.
   - Keys named like `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` are hidden automatically.
-  - If a remote server answers **401**, the app prompts for a token and retries.
+  - If a remote server answers **401**, the app prompts for a token and retries. Optionally enable **Diagnose OAuth discovery on 401** to check protected-resource and authorization-server metadata and see issuer matches or mismatches in the token dialog. This fetches advertised metadata without forwarding credentials, never signs in, and does not change token entry.
   - If a stdio server crashes and its error output mentions a missing key, the app offers to add it as an env var and reconnect.
 - **Tool forms from the schema:** each tool's `inputSchema` becomes a form, with fields for each type:
   - strings, numbers and integers

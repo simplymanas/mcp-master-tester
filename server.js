@@ -9,7 +9,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { Client, StreamableHTTPClientTransport, SSEClientTransport } from '@modelcontextprotocol/client';
+import {
+  Client, StreamableHTTPClientTransport, SSEClientTransport,
+  checkResourceAllowed, discoverOAuthProtectedResourceMetadata, discoverAuthorizationServerMetadata,
+  extractWWWAuthenticateParams, IssuerMismatchError,
+} from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
 import { protocolOptions } from './public/protocol.js';
@@ -71,8 +75,17 @@ class Session {
     if (!c.url) throw httpError(400, `${c.transport} transport requires a URL`);
     const url = new URL(c.url);
     const requestInit = { headers: c.headers ?? {} };
-    if (c.transport === 'http') return new StreamableHTTPClientTransport(url, { requestInit });
-    if (c.transport === 'sse') return new SSEClientTransport(url, { requestInit });
+    // Capture the actual challenge, without making a second MCP request.
+    const captureChallenge = async (input, init) => {
+      const response = await fetch(input, init);
+      if (response.status === 401) {
+        this.oauthChallenge = extractWWWAuthenticateParams(response);
+      }
+      return response;
+    };
+    const options = { requestInit, ...(c.discoverOAuth === true && { fetch: captureChallenge }) };
+    if (c.transport === 'http') return new StreamableHTTPClientTransport(url, options);
+    if (c.transport === 'sse') return new SSEClientTransport(url, options);
     throw httpError(400, `Unknown transport: ${c.transport}`);
   }
 
@@ -194,6 +207,44 @@ function httpError(status, message, extra = {}) {
 
 function isAuthError(err) {
   return err?.code === 401 || err?.data?.status === 401 || /\b401\b|unauthori[sz]ed/i.test(err?.message ?? '');
+}
+
+// Discovery is explicitly opted in, read-only and separate from the bearer-token
+// transport. Never forward its headers or follow redirects, or start an OAuth flow.
+async function oauthDiscovery(serverUrl, challenge) {
+  const source = new URL(serverUrl);
+  const loopback = (url) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const signal = AbortSignal.timeout(5000);
+  const metadataFetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.username || url.password || url.hash ||
+        (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(source) && loopback(url)))) {
+      throw new Error('Unsafe metadata URL');
+    }
+    return fetch(url, { method: 'GET', headers: init?.headers, redirect: 'error', signal });
+  };
+  try {
+    const resource = await discoverOAuthProtectedResourceMetadata(source, {
+      resourceMetadataUrl: challenge.resourceMetadataUrl,
+    }, metadataFetch);
+    if (!checkResourceAllowed({ requestedResource: source, configuredResource: resource.resource })) {
+      return { status: 'resource_mismatch', message: 'OAuth discovery: protected resource metadata does not match this server.' };
+    }
+    const issuer = resource.authorization_servers?.[0];
+    if (issuer) {
+      // Keep the advertised identifier as a string; compare it without URL normalization.
+      const metadata = await discoverAuthorizationServerMetadata(issuer, { fetchFn: metadataFetch });
+      if (metadata) {
+        if (metadata.issuer !== issuer) throw new IssuerMismatchError('metadata', issuer, metadata.issuer);
+        return { status: 'matched', message: 'OAuth discovery: authorization server issuer matches. No sign-in attempted.' };
+      }
+    }
+  } catch (err) {
+    if (err instanceof IssuerMismatchError) {
+      return { status: 'issuer_mismatch', message: 'OAuth issuer mismatch: authorization server metadata does not match the issuer advertised by the protected resource.' };
+    }
+  }
+  return { status: 'unavailable', message: 'OAuth discovery: metadata could not be verified. No sign-in attempted.' };
 }
 
 function getSession(req) {
@@ -335,7 +386,12 @@ on('POST', '/api/sessions', route(async (req) => {
     await session.connect();
   } catch (err) {
     await session.client?.close().catch(() => {});
-    throw Object.assign(err, { extra: { stderr: session.stderrTail.join('').slice(-4000) } });
+    const diagnostic = session.oauthChallenge && isAuthError(err)
+      ? await oauthDiscovery(req.body.url, session.oauthChallenge) : undefined;
+    throw Object.assign(err, { extra: {
+      stderr: session.stderrTail.join('').slice(-4000),
+      ...(diagnostic && { oauthDiscovery: diagnostic }),
+    } });
   }
   sessions.set(session.id, session);
   return session.info();
