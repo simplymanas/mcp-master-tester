@@ -9,6 +9,11 @@ updates:
     # Only the lockfile and dev versions move. Widening is fine, but a published range (the optional
     # peers in particular) is never narrowed: ^1.13.0 already allows 1.16.0, so users keep their choice.
     versioning-strategy: increase-if-necessary
+    # cross-spawn 8 needs Node 22.13 or later and has no default export. We support Node 20, and
+    # cross-spawn 7 still gets security fixes, so its majors are moved to by hand.
+    ignore:
+      - dependency-name: cross-spawn
+        update-types: [version-update:semver-major]
     groups:
       npm:
         patterns: ['*']
